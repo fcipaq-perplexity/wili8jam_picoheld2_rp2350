@@ -789,6 +789,7 @@ static int p8_srand(lua_State *L) {
 
 // add(t, v, [i]) — insert v into table t
 static int p8_add(lua_State *L) {
+    if (lua_isnoneornil(L, 1)) return 0;   // PICO-8: no-op on nil
     luaL_checktype(L, 1, LUA_TTABLE);
     int n = (int)lua_rawlen(L, 1);
     if (lua_isnoneornil(L, 3)) {
@@ -811,6 +812,7 @@ static int p8_add(lua_State *L) {
 
 // del(t, v) — delete first occurrence of v
 static int p8_del(lua_State *L) {
+    if (lua_isnoneornil(L, 1)) return 0;   // PICO-8: no-op on nil
     luaL_checktype(L, 1, LUA_TTABLE);
     int n = (int)lua_rawlen(L, 1);
     for (int i = 1; i <= n; i++) {
@@ -834,6 +836,7 @@ static int p8_del(lua_State *L) {
 
 // deli(t, [i]) — delete by index
 static int p8_deli(lua_State *L) {
+    if (lua_isnoneornil(L, 1)) return 0;   // PICO-8: no-op on nil
     luaL_checktype(L, 1, LUA_TTABLE);
     int n = (int)lua_rawlen(L, 1);
     int i = (int)luaL_optinteger(L, 2, n);
@@ -850,6 +853,7 @@ static int p8_deli(lua_State *L) {
 
 // count(t, [v]) — count elements or occurrences
 static int p8_count(lua_State *L) {
+    if (lua_isnoneornil(L, 1)) return 0;   // PICO-8: no-op on nil
     luaL_checktype(L, 1, LUA_TTABLE);
     int n = (int)lua_rawlen(L, 1);
     if (lua_isnoneornil(L, 2)) {
