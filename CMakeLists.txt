@@ -134,6 +134,7 @@ add_executable(wili8jam
     src/held_hw.cpp
     src/held_prof.c
     src/lua_pin.c
+    src/savestate.c
     src/sdcard.c
     src/gfx.c
     src/input.c

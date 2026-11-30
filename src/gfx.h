@@ -2,6 +2,7 @@
 #define GFX_H
 
 #include <stdint.h>
+#include <stddef.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -42,6 +43,8 @@ void gfx_flip(void);
 // Pass NULL to restore the default internal buffer.
 void gfx_set_fb(uint8_t *buf);
 uint8_t *gfx_get_fb(void);
+// 8 KB scratch buffer (the unused default framebuffer), NULL if in use
+uint8_t *gfx_scratch(size_t *len);
 
 // Set display palette for gfx_flip(). Maps framebuffer color index to display color.
 // Pass NULL to disable (identity mapping). The pointer must remain valid.

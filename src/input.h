@@ -22,6 +22,13 @@ bool input_btn(int i, int player);
 bool input_btnp(int i, int player);
 
 // SELECT+START was pressed since the last call (exit cart / leave menu)
+// Save state combos (SELECT+A / B / Y): returns and clears the last request
+#define INPUT_SS_NONE 0
+#define INPUT_SS_SAVE 1
+#define INPUT_SS_LOAD 2
+#define INPUT_SS_SLOT 3
+int input_savestate_request(void);
+
 bool input_exit_requested(void);
 
 // Physical buttons sampled by the last input_update() (HELD_BTN_* bits)

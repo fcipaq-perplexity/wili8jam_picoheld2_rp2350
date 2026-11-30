@@ -845,3 +845,12 @@ int p8_music_get_count(void) {
     // Not tracked yet — return 0
     return 0;
 }
+
+// Save states (savestate.c): channel + music sequencer state
+#include "savestate.h"
+
+void p8_sfx_savestate_regions(ss_region_fn fn, void *ud) {
+    fn(ud, "sfx_channels", sfx_channels, sizeof(sfx_channels));
+    fn(ud, "inst_voice", inst_voice, sizeof(inst_voice));
+    fn(ud, "music", &music, sizeof(music));
+}

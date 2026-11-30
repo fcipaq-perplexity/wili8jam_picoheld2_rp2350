@@ -18,6 +18,8 @@
 #include "held_prof.h"
 #include "lua_pin.h"
 #include "hardware/structs/xip_ctrl.h"
+#include "hardware/structs/scb.h"
+#include "savestate.h"
 
 void lua_pool_usage(uint32_t *sram_used, uint32_t *sram_size, uint32_t *psram_used);
 
@@ -425,6 +427,73 @@ static bool call_global(lua_State *L, const char *name) {
     return true;
 }
 
+// ------------------------------------------------------------
+// Save states (SELECT+A save, SELECT+B load, SELECT+Y slot) and the short
+// on-screen messages for them. The message is drawn over the top rows of the
+// PICO-8 screen only for the presented frame; screen memory is restored after.
+// ------------------------------------------------------------
+static int  ss_slot = 0;
+static char toast_msg[40];
+static int  toast_frames = 0;
+
+static void pick_forget(void);
+
+static void toast(const char *m, int frames) {
+    snprintf(toast_msg, sizeof(toast_msg), "%s", m);
+    toast_frames = frames;
+}
+
+static void flip_with_toast(void) {
+    if (toast_frames <= 0) { gfx_flip(); return; }
+    uint8_t *fb = gfx_get_fb();
+    uint8_t backup[9 * 64];               // rows 0..8
+    memcpy(backup, fb, sizeof(backup));
+    gfx_rectfill(0, 0, 127, 8, 0);
+    gfx_print(toast_msg, 2, 2, 7);
+    gfx_flip();
+    memcpy(fb, backup, sizeof(backup));
+    toast_frames--;
+}
+
+// show a message right now (frame drop off, so it is not skipped)
+static void toast_now(const char *m) {
+    toast(m, 1);
+    held_lcd_set_frame_drop(false);
+    flip_with_toast();
+    held_lcd_sync();
+    held_lcd_set_frame_drop(true);
+}
+
+static void handle_savestate(lua_State *L, int req) {
+    char msg[40];
+    if (req == INPUT_SS_SLOT) {
+        ss_slot = (ss_slot + 1) % SAVESTATE_SLOTS;
+        snprintf(msg, sizeof(msg), "slot %d %s", ss_slot + 1,
+                 savestate_exists(current_cart_path, ss_slot) ? "(saved)" : "(empty)");
+        toast(msg, 60);
+        return;
+    }
+    bool save = req == INPUT_SS_SAVE;
+    toast_now(save ? "saving..." : "loading...");
+    audio_pause();
+    int rc = save ? savestate_save(L, current_cart_path, ss_slot, msg, sizeof(msg))
+                  : savestate_load(L, current_cart_path, ss_slot, msg, sizeof(msg));
+    audio_resume();
+    if (rc == -2) {
+        // the Lua heap was partly overwritten: nothing sane to return to
+        printf("savestate: load failed half-way (%s), rebooting\n", msg);
+        toast_now("load failed - rebooting");
+        sleep_ms(2000);
+        scb_hw->aircr = 0x05FA0004;   // SYSRESETREQ
+        while (true) tight_loop_contents();
+    }
+    if (!save && rc == 0) {
+        pick_forget();    // the picker's file list lived in the replaced heap
+        input_flush();
+    }
+    toast(msg, 60);
+}
+
 // Internal game loop — shared by gameloop (with _init) and resume (without _init)
 static void cart_gameloop_inner(lua_State *L) {
     // Determine frame rate: 60fps if _update60 exists, else 30fps
@@ -453,6 +522,9 @@ static void cart_gameloop_inner(lua_State *L) {
     xip_ctrl_hw->ctr_hit = 0;           // XIP cache counters (write clears)
     xip_ctrl_hw->ctr_acc = 0;
 
+    input_savestate_request();   // drop requests made outside the game loop
+    toast_frames = 0;
+
     // Main game loop
     while (true) {
         absolute_time_t frame_start = get_absolute_time();
@@ -470,6 +542,13 @@ static void cart_gameloop_inner(lua_State *L) {
             break;
         }
 
+        // SELECT+A / B / Y: save state, load state, next slot
+        int ss_req = input_savestate_request();
+        if (ss_req != INPUT_SS_NONE) {
+            handle_savestate(L, ss_req);
+            t_mark = get_absolute_time();
+        }
+
         // Call _update or _update60
         if (!call_global(L, update_fn))
             break;
@@ -485,7 +564,7 @@ static void cart_gameloop_inner(lua_State *L) {
             int64_t game_elapsed = absolute_time_diff_us(frame_start, get_absolute_time());
             p8_set_cpu_usage((float)game_elapsed / (float)frame_us);
 
-            gfx_flip();
+            flip_with_toast();
             ST_LAP(st_flip);
         } else {
             int64_t game_elapsed = absolute_time_diff_us(frame_start, get_absolute_time());
@@ -1119,9 +1198,18 @@ typedef struct {
 } pick_entry_t;
 
 static pick_entry_t *pick_entries = NULL;   // allocated in PSRAM on first use
+static bool pick_rescan = false;
 static int pick_count = 0;
 static char pick_dir[PICK_PATH_LEN] = "/";
 static int pick_selected = 0;
+
+// After a save state load the PSRAM heap is the one from the state: the list
+// buffer is gone (not freed: it is not ours any more). Allocate + rescan.
+static void pick_forget(void) {
+    pick_entries = NULL;
+    pick_count = 0;
+    pick_rescan = true;
+}
 static char pick_result[PICK_PATH_LEN + PICK_NAME_LEN];
 
 static bool is_cart_file(const char *name) {
@@ -1226,8 +1314,9 @@ static void pick_draw_header(void) {
 
 const char *p8_cart_picker(void) {
     static bool first = true;
-    if (first) {
+    if (first || pick_rescan) {
         first = false;
+        pick_rescan = false;
         pick_scan();
     }
 

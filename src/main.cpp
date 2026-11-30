@@ -25,6 +25,7 @@ extern "C" {
 #include "held_hw.h"
 #include "held_config.h"
 #include "held_prof.h"
+#include "savestate.h"
 }
 
 static tlsf_t psram_tlsf;
@@ -951,6 +952,8 @@ int main() {
     // SRAM pool for small Lua objects
     setup_sram_pool();
     printf("SRAM Lua pool: %u KB\n", (unsigned)(sram_pool_size / 1024));
+    savestate_set_pools(sram_tlsf ? sram_pool_base : NULL, sram_pool_size,
+                        (void *)PSRAM_BASE, psram_total_size);
 
     // Init PICO-8 preprocessor with PSRAM allocator
     p8_preprocess_init(psram_tlsf);

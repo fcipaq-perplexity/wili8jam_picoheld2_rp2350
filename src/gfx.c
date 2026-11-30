@@ -936,6 +936,14 @@ uint8_t *gfx_get_fb(void) {
     return fb4;
 }
 
+// The built-in 8 KB framebuffer is unused while the PICO-8 screen memory is
+// the framebuffer (always, once p8_init() ran): lend it out as scratch memory.
+uint8_t *gfx_scratch(size_t *len) {
+    if (fb4 == fb4_default) { *len = 0; return NULL; }
+    *len = sizeof(fb4_default);
+    return fb4_default;
+}
+
 void gfx_set_display_pal(const uint8_t *pal) {
     gfx_disp_pal = pal;
 }

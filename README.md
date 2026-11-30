@@ -49,10 +49,30 @@ The hardware drivers in `picoengine/` are the Pico Engine library (LCD, buttons,
 | SELECT + LEFT / RIGHT | backlight |
 | `audio.lowpass(hz)` (REPL) | audio low-pass cutoff, 0 = off (default 1500, `HELD_AUDIO_LOWPASS_HZ`) |
 | SELECT + X | sampling profiler on/off (output on USB serial in the game loop) |
+| SELECT + A | save state (current slot) |
+| SELECT + B | load state (current slot) |
+| SELECT + Y | next save state slot (1-4) |
 | hold R (2 s) | power off |
 | SELECT while powering on | USB bootloader (hard-wired to BOOTSEL) |
 
 While SELECT is held the cart sees no buttons.
+
+### Save states
+
+A save state is a snapshot of the whole running cart (the Lua heap plus PICO-8
+memory, draw state and the sound channels), so it works with any cart. States
+are stored on the SD card as `/saves/<cart file>.<slot>.sta` (a few hundred KB
+each; saving/loading takes about a second).
+
+- A state only loads on the **same firmware build** it was saved with (the heap
+  contains addresses of firmware functions). After a firmware update old states
+  are rejected with "state from other firmware".
+- It must be the same cart, started the same way (from the cart picker, or both
+  from the REPL).
+- Only carts that use `_update`/`_draw` are supported, not carts that run their
+  own loop with `flip()`.
+- The file is fully checked (CRC) before anything is overwritten, so a damaged
+  or mismatched file only shows a message.
 
 ## Building
 

@@ -2243,3 +2243,23 @@ void p8_hide_nonp8_globals(lua_State *L) {
         lua_setglobal(L, names[i]);
     }
 }
+
+// ============================================================
+// Save states: everything outside the Lua heap that a running cart changes
+// (fixed order; see savestate.c)
+// ============================================================
+#include "savestate.h"
+
+void p8_api_savestate_regions(ss_region_fn fn, void *ud) {
+#define R(v) fn(ud, #v, &(v), sizeof(v))
+    fn(ud, "p8_mem", p8_mem, P8_MEM_SIZE);
+    R(p8_draw_color); R(p8_cursor_x); R(p8_cursor_y);
+    R(p8_camera_x); R(p8_camera_y);
+    R(p8_clip_x); R(p8_clip_y); R(p8_clip_w); R(p8_clip_h);
+    R(p8_draw_pal); R(p8_display_pal); R(p8_palt_mask);
+    R(p8_fill_pattern); R(p8_fill_transparent);
+    R(p8_rng_state); R(p8_last_print_w); R(p8_target_fps);
+    R(p8_time_ticks); R(p8_menuitem_refs);
+    R(p8_cartdata_open); R(p8_cartdata_id); R(p8_cartdata);
+#undef R
+}

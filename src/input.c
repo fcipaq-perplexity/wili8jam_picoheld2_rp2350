@@ -12,6 +12,8 @@
  *   SELECT + UP/DN  -> volume up/down
  *   SELECT + LT/RT  -> backlight darker/brighter
  *   SELECT + X      -> sampling profiler on/off (reports on USB serial)
+ *   SELECT + A      -> save state      SELECT + B -> load state
+ *   SELECT + Y      -> next save state slot
  *   hold R (2 s)    -> power off
  */
 #include "input.h"
@@ -35,6 +37,7 @@ static uint8_t  p8_state;   // PICO-8 buttons 0..6 (bit i = btn i), player 0
 static uint8_t btnp_hold[2][7]; // 7 buttons: 0-5 + menu(6)
 
 static volatile bool exit_req = false;
+static int savestate_req = INPUT_SS_NONE;
 static int volume_level = 6;          // matches audio.c default
 static uint32_t r_down_since = 0;
 
@@ -58,6 +61,9 @@ static void handle_system_combos(void) {
             audio_volume(--volume_level);
             printf("volume: %d\n", volume_level);
         }
+        if (pressed_edge(HELD_BTN_A)) savestate_req = INPUT_SS_SAVE;
+        if (pressed_edge(HELD_BTN_B)) savestate_req = INPUT_SS_LOAD;
+        if (pressed_edge(HELD_BTN_Y)) savestate_req = INPUT_SS_SLOT;
         if (pressed_edge(HELD_BTN_X)) {
             if (held_prof_active()) held_prof_stop(); else held_prof_start(5000);
             printf("profiler: %s\n", held_prof_active() ? "on" : "off");
@@ -116,6 +122,12 @@ bool input_exit_requested(void) {
     return false;
 }
 
+int input_savestate_request(void) {
+    int r = savestate_req;
+    savestate_req = INPUT_SS_NONE;
+    return r;
+}
+
 uint32_t input_raw_buttons(void) {
     return raw_now;
 }
@@ -146,6 +158,7 @@ void input_flush(void) {
         for (int i = 0; i < 7; i++)
             if (btnp_hold[p][i]) btnp_hold[p][i] = 255;
     exit_req = false;
+    savestate_req = INPUT_SS_NONE;
 }
 
 // --- No keyboard / mouse on this device ---
