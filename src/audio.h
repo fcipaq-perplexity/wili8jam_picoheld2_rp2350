@@ -38,6 +38,16 @@ void audio_volume(int level);
 void audio_pause(void);
 void audio_resume(void);
 
+// Diagnostics: interrupt count, buffer underruns (refill too late) and the
+// longest interrupt (us) since the last call; counters reset.
+void audio_get_stats(uint32_t *irqs, uint32_t *underruns, uint32_t *isr_max_us);
+
+// Record the final output samples (mono int16, as sent to the DAC) into buf.
+void audio_record_start(int16_t *buf, uint32_t samples);
+uint32_t audio_record_pos(void);
+void audio_record_stop(void);
+uint32_t audio_sample_rate(void);
+
 // Lua library opener
 int luaopen_audio(lua_State *L);
 

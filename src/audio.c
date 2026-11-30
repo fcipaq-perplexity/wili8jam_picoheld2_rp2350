@@ -5,6 +5,8 @@
 #include "hardware/irq.h"
 #include "hardware/clocks.h"
 #include "hardware/gpio.h"
+#include "hardware/sync.h"
+#include "pico/time.h"
 #include "lauxlib.h"
 #include "audio_i2s.pio.h"
 #include <string.h>
@@ -44,6 +46,11 @@ static synth_channel_t channels[AUDIO_NUM_CHANNELS];
 static int32_t audio_buf[2][BUFFER_SAMPLES];  // stereo pairs packed as int32
 static volatile int cur_buf;  // which buffer DMA is reading from
 static int dma_ch_a, dma_ch_b;
+
+// Diagnostics (see audio_get_stats / audio_record_*)
+static volatile uint32_t stat_irqs, stat_underruns, stat_isr_max_us;
+static int16_t * volatile rec_buf = NULL;
+static volatile uint32_t rec_pos, rec_len;
 
 // When true, ISR fills buffers with silence instead of mixing (avoids PSRAM access)
 static volatile bool audio_paused = false;
@@ -131,18 +138,24 @@ static void __not_in_flash_func(fill_audio_buffer)(int32_t *buf, int count) {
         int16_t s = (int16_t)mix;
         // Pack stereo: left in upper 16 bits, right in lower 16 (MSB first, shift left)
         buf[i] = ((int32_t)s << 16) | ((uint16_t)s);
+        // Diagnostics: record exactly what goes to the DAC
+        if (rec_buf && rec_pos < rec_len) rec_buf[rec_pos++] = s;
     }
 }
 
 // --- DMA IRQ handler (ping-pong) ---
 
 static void __not_in_flash_func(audio_dma_irq_handler)(void) {
+    uint32_t t0 = time_us_32();
     if (dma_irqn_get_channel_status(1, dma_ch_a)) {
         dma_irqn_acknowledge_channel(1, dma_ch_a);
         // Channel A just finished — fill buffer and reconfigure for next chain trigger
         fill_audio_buffer(audio_buf[0], BUFFER_SAMPLES);
         dma_channel_set_read_addr(dma_ch_a, audio_buf[0], false);
         dma_channel_set_trans_count(dma_ch_a, BUFFER_SAMPLES, false);
+        // B should still be playing; if not, the chain already restarted A
+        // with the buffer we were still filling -> underrun
+        if (!dma_channel_is_busy(dma_ch_b)) stat_underruns++;
     }
     if (dma_irqn_get_channel_status(1, dma_ch_b)) {
         dma_irqn_acknowledge_channel(1, dma_ch_b);
@@ -150,7 +163,38 @@ static void __not_in_flash_func(audio_dma_irq_handler)(void) {
         fill_audio_buffer(audio_buf[1], BUFFER_SAMPLES);
         dma_channel_set_read_addr(dma_ch_b, audio_buf[1], false);
         dma_channel_set_trans_count(dma_ch_b, BUFFER_SAMPLES, false);
+        if (!dma_channel_is_busy(dma_ch_a)) stat_underruns++;
     }
+    uint32_t dt = time_us_32() - t0;
+    if (dt > stat_isr_max_us) stat_isr_max_us = dt;
+    stat_irqs++;
+}
+
+void audio_get_stats(uint32_t *irqs, uint32_t *underruns, uint32_t *isr_max_us) {
+    if (irqs) *irqs = stat_irqs;
+    if (underruns) *underruns = stat_underruns;
+    if (isr_max_us) *isr_max_us = stat_isr_max_us;
+    stat_irqs = stat_underruns = stat_isr_max_us = 0;
+}
+
+void audio_record_start(int16_t *buf, uint32_t samples) {
+    rec_buf = NULL;
+    rec_pos = 0;
+    rec_len = samples;
+    __dmb();
+    rec_buf = buf;
+}
+
+uint32_t audio_record_pos(void) {
+    return rec_pos;
+}
+
+void audio_record_stop(void) {
+    rec_buf = NULL;
+}
+
+uint32_t audio_sample_rate(void) {
+    return SAMPLE_RATE;
 }
 
 // --- I2S PIO + DMA setup ---

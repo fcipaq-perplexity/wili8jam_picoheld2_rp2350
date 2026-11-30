@@ -84,7 +84,8 @@ int  held_lcd_init(void);
 
 // Present a 128x128 4bpp PICO-8 frame (low nibble = left pixel).
 // disp_pal: optional 16-entry screen palette (may be NULL).
-// pal565:   16 RGB565 colours for the PICO-8 colour indices.
+// pal565:   32 RGB565 colours: 0-15 standard, 16-31 extended palette
+//           (screen palette values 128-143).
 // May block until the next vblank if no back buffer is free.
 // screen_mode: PICO-8 screen mode (0x5f2c): 1/2/3 stretch (3 = 64x64),
 // 5/6/7 mirror, anything else = normal.

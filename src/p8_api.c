@@ -1604,19 +1604,22 @@ static int p8_pal(lua_State *L) {
         // Table form: pal(tbl, [p])
         int p = (int)luaL_optnumber(L, 2, 0);
         uint8_t *target = (p == 1) ? p8_display_pal : p8_draw_pal;
+        // screen palette keeps bit 7 (128-143 = extended palette)
+        uint8_t mask = (p == 1) ? 0x8F : 0x0F;
         for (int i = 0; i < 16; i++) {
             lua_rawgeti(L, 1, i);
             if (!lua_isnil(L, -1))
-                target[i] = (uint8_t)((int)lua_tointeger(L, -1) & 0xF);
+                target[i] = (uint8_t)((int)lua_tointeger(L, -1) & mask);
             lua_pop(L, 1);
         }
         return 0;
     }
     int c0 = (int)luaL_checknumber(L, 1) & 0xF;
-    int c1 = (int)luaL_optnumber(L, 2, 0) & 0xF;
+    int c1v = (int)luaL_optnumber(L, 2, 0);
+    int c1 = c1v & 0xF;
     int p = (int)luaL_optnumber(L, 3, 0);
     if (p == 1)
-        p8_display_pal[c0] = c1;
+        p8_display_pal[c0] = (uint8_t)(c1v & 0x8F);   // 128-143: extended palette
     else
         p8_draw_pal[c0] = c1;
     return 0;
@@ -2072,12 +2075,11 @@ void p8_snapshot_globals(lua_State *L) {
     lua_pushglobaltable(L);
     lua_pushnil(L);
     while (lua_next(L, -2) != 0) {
-        // Stack: snapshot_table, _G, key, value
-        lua_pop(L, 1); // pop value, keep key
-        // Copy key and set snapshot[key] = true
-        lua_pushvalue(L, -1); // copy key
-        lua_pushboolean(L, 1);
-        lua_settable(L, -5); // snapshot[key] = true
+        // Stack: snapshot_table, _G, key, value -> snapshot[key] = value
+        lua_pushvalue(L, -2);  // key
+        lua_pushvalue(L, -2);  // value
+        lua_rawset(L, -6);
+        lua_pop(L, 1);         // pop value, keep key
     }
     lua_pop(L, 1); // pop _G
 
@@ -2126,9 +2128,30 @@ void p8_cleanup_globals(lua_State *L) {
             lua_pop(L, 1); // pop value (true)
             lua_pushvalue(L, -1); // copy key
             lua_pushnil(L);
-            lua_settable(L, g_idx); // _G[key] = nil
+            lua_rawset(L, g_idx); // _G[key] = nil
         }
     }
 
+    // Restore built-ins a cart overwrote or removed (e.g. its own spr(), or
+    // debug/os hidden while the cart ran)
+    lua_pushnil(L);
+    while (lua_next(L, snap_idx) != 0) {
+        lua_pushvalue(L, -2);   // key
+        lua_insert(L, -2);      // key, key, value
+        lua_rawset(L, g_idx);   // _G[key] = snapshot value
+    }
+
     lua_pop(L, 3); // pop collect, _G, snapshot
+}
+
+// Lua libraries that don't exist in PICO-8. Carts use such names for their
+// own variables ("if debug then ..." in Ascent), so they are hidden while a
+// cart runs (restored by p8_cleanup_globals()).
+void p8_hide_nonp8_globals(lua_State *L) {
+    static const char *names[] = { "debug", "io", "os", "utf8", "package",
+                                   "require", "dofile", "loadfile", NULL };
+    for (int i = 0; names[i]; i++) {
+        lua_pushnil(L);
+        lua_setglobal(L, names[i]);
+    }
 }

@@ -165,6 +165,56 @@ static int sys_prof(lua_State *L) {
     return 0;
 }
 
+// sys.record(path, seconds): record the audio output (exactly the samples
+// sent to the DAC, mono 16 bit) and save it as a WAV file on the SD card.
+// Blocks while recording; music/SFX keep playing. Diagnostic for comparing
+// the device output with a reference rendering.
+static int sys_record(lua_State *L) {
+    const char *path = luaL_checkstring(L, 1);
+    lua_Number secs = luaL_optnumber(L, 2, 10);
+    uint32_t rate = audio_sample_rate();
+    uint32_t n = (uint32_t)(secs * rate);
+    if (n == 0 || n > rate * 60) return luaL_error(L, "record: 0 < seconds <= 60");
+    int16_t *buf = (int16_t *)tlsf_malloc(psram_tlsf, n * sizeof(int16_t));
+    if (!buf) return luaL_error(L, "record: out of memory");
+    printf("recording %u samples...\n", (unsigned)n);
+    audio_record_start(buf, n);
+    while (audio_record_pos() < n) { input_update(); sleep_ms(10); }
+    audio_record_stop();
+
+    // WAV header (PCM, mono, 16 bit)
+    uint8_t h[44];
+    uint32_t data = n * 2;
+    memcpy(h, "RIFF", 4);
+    uint32_t v = 36 + data; memcpy(h + 4, &v, 4);
+    memcpy(h + 8, "WAVEfmt ", 8);
+    v = 16; memcpy(h + 16, &v, 4);
+    uint16_t w = 1; memcpy(h + 20, &w, 2);           // PCM
+    w = 1; memcpy(h + 22, &w, 2);                    // mono
+    memcpy(h + 24, &rate, 4);
+    v = rate * 2; memcpy(h + 28, &v, 4);             // byte rate
+    w = 2; memcpy(h + 32, &w, 2);                    // block align
+    w = 16; memcpy(h + 34, &w, 2);                   // bits
+    memcpy(h + 36, "data", 4);
+    memcpy(h + 40, &data, 4);
+
+    static FIL fil;
+    UINT bw;
+    audio_pause();
+    FRESULT fr = f_open(&fil, path, FA_WRITE | FA_CREATE_ALWAYS);
+    if (fr == FR_OK) {
+        f_write(&fil, h, sizeof(h), &bw);
+        f_write(&fil, buf, data, &bw);
+        f_close(&fil);
+    }
+    audio_resume();
+    tlsf_free(psram_tlsf, buf);
+    if (fr != FR_OK) return luaL_error(L, "record: cannot write %s (%d)", path, (int)fr);
+    printf("saved %s (%.1f s)\n", path, (double)secs);
+    p8_console_printf("saved %s\n", path);
+    return 0;
+}
+
 // --- sys library ---
 static int sys_memfree(lua_State *L) {
     struct mem_stats ps, ss;
@@ -201,6 +251,7 @@ static int sys_busprio(lua_State *L) {
 static const luaL_Reg syslib[] = {
     {"busprio", sys_busprio},
     {"prof",    sys_prof},
+    {"record",  sys_record},
     {"memfree",  sys_memfree},
     {"memused",  sys_memused},
     {"memtotal", sys_memtotal},

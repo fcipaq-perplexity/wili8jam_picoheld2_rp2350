@@ -523,6 +523,10 @@ static void cart_gameloop_inner(lua_State *L) {
                    xa ? (unsigned long)((uint64_t)xh * 1000 / xa % 10) : 0,
                    (unsigned long)(xa / 1000), (unsigned long)(su / 1024),
                    (unsigned long)(ss / 1024), (unsigned long)(pu / 1024));
+            uint32_t a_irq, a_under, a_max;
+            audio_get_stats(&a_irq, &a_under, &a_max);
+            printf("perf: audio %lu irqs, %lu underruns, isr max %lu us\n",
+                   (unsigned long)a_irq, (unsigned long)a_under, (unsigned long)a_max);
             if (held_prof_active()) held_prof_report(30);
             st_frames = 0;
             st_input = st_update = st_draw = st_flip = st_sleep = 0;
@@ -676,6 +680,7 @@ int p8_cart_run(lua_State *L, const char *path) {
 
     // Clear all user-defined globals from any previously loaded cart
     p8_cleanup_globals(L);
+    p8_hide_nonp8_globals(L);
     p8_reset_draw_state();
 
     // Clear all PICO-8 virtual memory (sprites, map, flags, sfx, screen)

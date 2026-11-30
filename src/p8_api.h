@@ -43,6 +43,10 @@ void p8_snapshot_globals(lua_State *L);
 // Call before loading a new cart to prevent global leakage.
 void p8_cleanup_globals(lua_State *L);
 
+// Hide Lua libraries PICO-8 doesn't have (debug, io, os, ...) while a cart
+// runs; p8_cleanup_globals() restores them.
+void p8_hide_nonp8_globals(lua_State *L);
+
 #ifdef __cplusplus
 }
 #endif

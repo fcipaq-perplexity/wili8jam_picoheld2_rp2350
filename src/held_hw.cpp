@@ -340,6 +340,12 @@ uint32_t held_buttons_poll(void) {
 // LCD
 // ---------------------------------------------------------------------------
 
+// Screen palette entry -> index into the 32-entry RGB565 table:
+// 0-15 standard colours, 128-143 extended palette (16-31)
+static inline int p8_screen_col(uint8_t v) {
+    return (v & 0x80) ? 16 + (v & 0x0F) : (v & 0x0F);
+}
+
 static LCD_DPI *lcd = nullptr;
 static void core1_present_loop(void);
 static volatile bool core1_running = false;
@@ -484,7 +490,7 @@ static void present_now(const uint8_t *fb4, const uint8_t *disp_pal, const uint1
 
     // palette for this buffer's bank
     for (int i = 0; i < 16; i++) {
-        int c = disp_pal ? (disp_pal[i] & 0x0F) : i;
+        int c = disp_pal ? p8_screen_col(disp_pal[i]) : i;
         hw_pal[bank + i] = pal565[c];
     }
 
@@ -531,7 +537,7 @@ static uint32_t present_vsync(const uint8_t *fb4, const uint8_t *disp_pal, const
 
     uint16_t pal[16];
     for (int i = 0; i < 16; i++)
-        pal[i] = pal565[disp_pal ? (disp_pal[i] & 0x0F) : i];
+        pal[i] = pal565[disp_pal ? p8_screen_col(disp_pal[i]) : i];
 
     uint32_t v = lcd_vsync_count;
     while (lcd_vsync_count == v) tight_loop_contents();
