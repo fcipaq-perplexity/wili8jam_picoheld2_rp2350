@@ -1004,31 +1004,82 @@ static int p8_tostr(lua_State *L) {
     return 1;
 }
 
+// tonum(val, [flags]) - PICO-8 semantics:
+//   numbers are returned as they are; strings must parse completely:
+//   decimal, 0x hex, 0b binary (optional leading "-", fractions allowed);
+//   flags 0x1: read as hex without "0x", 0x2: read as a raw 16.16 integer
+//   (value / 65536), 0x4: return 0 instead of nil on failure.
+//   Anything else (nil, booleans, tables) -> nil (or 0 with 0x4).
+static bool p8_parse_num(const char *s, int flags, double *out) {
+    while (*s == ' ' || *s == '\t') s++;
+    bool neg = false;
+    if (*s == '-') { neg = true; s++; }
+    int base = 10;
+    if (flags & 0x1) base = 16;
+    if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) { base = 16; s += 2; }
+    else if (s[0] == '0' && (s[1] == 'b' || s[1] == 'B')) { base = 2; s += 2; }
+    double v = 0, scale = 1;
+    bool any = false, frac = false;
+    for (; *s; s++) {
+        char c = *s;
+        int d;
+        if (c == '.' && !frac) { frac = true; continue; }
+        if (c >= '0' && c <= '9') d = c - '0';
+        else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
+        else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
+        else break;
+        if (d >= base) break;
+        any = true;
+        if (frac) { scale /= base; v += d * scale; }
+        else v = v * base + d;
+    }
+    while (*s == ' ' || *s == '\t') s++;
+    if (!any || *s) return false;            // nothing parsed / trailing garbage
+    if (flags & 0x2) v /= 65536.0;
+    *out = neg ? -v : v;
+    return true;
+}
+
 static int p8_tonum(lua_State *L) {
-    if (lua_isnumber(L, 1)) {
+    int flags = (int)luaL_optinteger(L, 2, 0);
+    if (lua_type(L, 1) == LUA_TNUMBER) {      // not lua_isnumber(): "20" is a string
         lua_pushvalue(L, 1);
         return 1;
     }
-    const char *s = luaL_optstring(L, 1, NULL);
-    if (!s) { lua_pushnil(L); return 1; }
-    int flags = (int)luaL_optinteger(L, 2, 0);
-    char *end;
     double v;
-    if (flags & 0x1) {
-        v = strtol(s, &end, 16);
-    } else {
-        v = strtod(s, &end);
+    if (lua_type(L, 1) == LUA_TSTRING && p8_parse_num(lua_tostring(L, 1), flags, &v)) {
+        if (!(flags & 0x2) && v == (double)(lua_Integer)v &&
+            v >= -2147483648.0 && v <= 2147483647.0)
+            lua_pushinteger(L, (lua_Integer)v);
+        else
+            lua_pushnumber(L, l_p8qr((lua_Number)v));
+        return 1;
     }
-    if (end == s) { lua_pushnil(L); return 1; }
-    lua_pushnumber(L, l_p8qr((lua_Number)v));
+    if (flags & 0x4) lua_pushinteger(L, 0);
+    else lua_pushnil(L);
     return 1;
 }
 
 static int p8_split(lua_State *L) {
     size_t slen;
     const char *str = luaL_checklstring(L, 1, &slen);
-    const char *sep = luaL_optstring(L, 2, ",");
     int convert = lua_isnoneornil(L, 3) ? 1 : lua_toboolean(L, 3);
+
+    // split(str, n): groups of n characters
+    if (lua_type(L, 2) == LUA_TNUMBER) {
+        int n = (int)lua_tointeger(L, 2);
+        if (n < 1) n = 1;
+        lua_newtable(L);
+        int idx = 1;
+        for (size_t i = 0; i < slen; i += (size_t)n) {
+            size_t len = (slen - i < (size_t)n) ? slen - i : (size_t)n;
+            lua_pushlstring(L, str + i, len);
+            lua_rawseti(L, -2, idx++);
+        }
+        return 1;
+    }
+    // separator: string, default ","; other types (e.g. booleans) -> ","
+    const char *sep = (lua_type(L, 2) == LUA_TSTRING) ? lua_tostring(L, 2) : ",";
     size_t seplen = strlen(sep);
 
     lua_newtable(L);
@@ -1053,10 +1104,17 @@ static int p8_split(lua_State *L) {
         size_t toklen = found ? (size_t)(found - p) : (size_t)(end - p);
         if (convert) {
             // Try to convert to number
-            char *nend;
-            double v = strtod(p, &nend);
-            if (nend == p + toklen && toklen > 0) {
-                lua_pushnumber(L, l_p8qr((lua_Number)v));
+            // same rules as tonum() (decimal / 0x / 0b, whole token)
+            char tok[64];
+            double v;
+            size_t tl = toklen < sizeof(tok) - 1 ? toklen : sizeof(tok) - 1;
+            memcpy(tok, p, tl);
+            tok[tl] = '\0';
+            if (toklen > 0 && toklen < sizeof(tok) && p8_parse_num(tok, 0, &v)) {
+                if (v == (double)(lua_Integer)v && v >= -2147483648.0 && v <= 2147483647.0)
+                    lua_pushinteger(L, (lua_Integer)v);
+                else
+                    lua_pushnumber(L, l_p8qr((lua_Number)v));
             } else {
                 lua_pushlstring(L, p, toklen);
             }
