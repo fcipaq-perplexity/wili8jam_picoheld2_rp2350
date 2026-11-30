@@ -535,6 +535,10 @@ static void cart_gameloop_inner(lua_State *L) {
     p8_set_gameloop_mode(false);
     held_lcd_set_frame_drop(false);
 
+    // back to the normal screen / print setup for the picker and REPL
+    uint8_t *m = p8_get_memory();
+    if (m) { m[0x5f2c] = 0; m[0x5f58] = 0; }
+
     // Stop all audio (SFX + music) when exiting game loop
     p8_sfx_stop(-1);
     p8_music_stop();

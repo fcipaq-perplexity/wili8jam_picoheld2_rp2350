@@ -9,8 +9,11 @@ Runs PICO-8 `.p8` and `.p8.png` cartridges from an SD card on the Pico Held 2's 
 
 - **PICO-8 cartridge runner** -- loads `.p8` and `.p8.png` files with full game loop (`_init`/`_update`/`_draw`)
 - **100+ PICO-8 API functions** -- graphics, audio, input, math, strings, tables, memory, coroutines, cartdata
-- **8-channel audio** -- 4-channel SFX engine (8 waveforms, 7 effects) + music pattern sequencer + 4-channel basic synth
-- **PICO-8 syntax preprocessor** -- `!=`, `+=`, short-form `if`/`while`, `?print`, `//` comments, P8SCII glyphs, `0b` literals
+- **8-channel audio** -- 4-channel SFX engine (8 waveforms, 7 effects, SFX loops and lengths) + music pattern sequencer with PICO-8 pattern timing + 4-channel basic synth
+- **PICO-8 syntax preprocessor** -- `!=`, `+=`, short-form `if`/`while`, `?print`, `//` comments, P8SCII glyphs (also as identifiers), P8SCII control escapes, `0b` literals
+- **PICO-8 number semantics** -- 16.16 fixed-point results for `*`, `/`, `^`, literals and math functions on top of Lua doubles
+- **P8SCII printing** -- control codes (`\f` `\#` `\-` `\|` `\+` `\*` `\^` commands and flags: wide, tall, invert, solid, home, jump, ...), custom font at 0x5600 (`\014`, `poke(0x5f58, 0x81)`)
+- **Screen modes** -- `poke(0x5f2c, n)`: 64x64 and stretch / mirror modes
 - **128x128 screen on the 720x720 LCD** -- two scaling modes: *crop* (2x, outer 4 pixels on each side cut off) and *fit* (1.875x, whole screen)
 - **Cart picker** -- browse folders on the SD card and launch carts with the buttons
 - **Lua 5.4 REPL** -- over USB CDC serial (also used for debug output)

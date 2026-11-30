@@ -28,6 +28,14 @@ void gfx_circfill(int cx, int cy, int r, int c);
 void gfx_print(const char *str, int x, int y, int c);
 void gfx_print_w(const char *str, int x, int y, int c, int char_w);
 int  gfx_text_width(const char *str, int char_w);
+// PICO-8 print with full P8SCII control code support. pal: draw palette for
+// colours set by \f / \# (NULL = identity). Returns the right-most x reached;
+// *end_y (optional) receives the y of the last line.
+// cfont: PICO-8 custom font memory (0x5600) or NULL; attrs: print attributes
+// byte (0x5f58: bit0 enable, 0x4 wide, 0x8 tall, 0x10 solid bg, 0x20 invert,
+// 0x80 custom font).
+int  gfx_print_p8(const char *str, int x, int y, int c, const uint8_t *pal,
+                  const uint8_t *cfont, uint8_t attrs, int *end_y);
 void gfx_flip(void);
 
 // Redirect the 4-bit framebuffer to an external buffer (e.g., PICO-8 screen memory).
@@ -38,6 +46,9 @@ uint8_t *gfx_get_fb(void);
 // Set display palette for gfx_flip(). Maps framebuffer color index to display color.
 // Pass NULL to disable (identity mapping). The pointer must remain valid.
 void gfx_set_display_pal(const uint8_t *pal);
+
+// Pointer to the PICO-8 screen mode byte (0x5f2c), read on every flip.
+void gfx_set_screen_mode_ptr(const uint8_t *mode);
 
 // Lua library opener
 int luaopen_gfx(lua_State *L);

@@ -2,7 +2,8 @@
  * Host-side .p8.png check: PNG decode -> PXA/:c: code decompression ->
  * PICO-8 preprocessor -> Lua compile, using the same sources as the firmware
  * (src/p8_png.c, src/p8_preprocess.c). Writes the decompressed and the
- * preprocessed code next to the cart (<cart>.raw.lua, <cart>.pp.lua).
+ * preprocessed code next to the cart (<cart>.raw.lua, <cart>.pp.lua) and the
+ * cart data 0x0000-0x42ff (gfx, map, flags, music, sfx) as <cart>.mem.
  *
  * Usage: test_p8png <cart.p8.png>
  *
@@ -36,7 +37,10 @@ int main(int argc, char **argv) {
     size_t len;
     char *code = p8_png_load(d, n, &len);
     if (!code) { printf("png load failed\n"); return 1; }
-    char fn[1024]; snprintf(fn, sizeof(fn), "%s.raw.lua", argv[1]);
+    char fn[1024];
+    snprintf(fn, sizeof(fn), "%s.mem", argv[1]);   /* cart data 0x0000-0x42ff */
+    FILE *m = fopen(fn, "wb"); fwrite(mem, 1, 0x4300, m); fclose(m);
+    snprintf(fn, sizeof(fn), "%s.raw.lua", argv[1]);
     FILE *o = fopen(fn, "wb"); fwrite(code, 1, len, o); fclose(o);
     size_t pl;
     p8_preprocess_set_p8scii(1);

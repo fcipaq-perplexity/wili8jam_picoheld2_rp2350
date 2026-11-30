@@ -311,43 +311,38 @@ int main(void) {
          "if (j==3) hx +=.5 //hy-=.7",
          "if j==3 then hx = hx + (.5) end --hy-=.7\n");
 
-    /* --- P8SCII \^ escape in strings --- */
-
-    /* \^c color escape → Lua numeric escape */
-    test("p8scii-caret-color",
+    /* --- P8SCII control escapes in strings (PICO-8 encoding) ---
+       \* \# \- \| \+ \^ -> control codes 1..6, always 3-digit escapes so a
+       following digit can't extend them; the command/parameter stays text. */
+    test("p8scii-caret-digit",
          "x = \"\\^1hello\"",
-         "x = \"\\1hello\"\n");
-
-    test("p8scii-caret-hex",
-         "x = \"\\^ahello\"",
-         "x = \"\\10hello\"\n");
-
-    test("p8scii-caret-zero",
-         "x = \"\\^0test\"",
-         "x = \"\\0test\"\n");
-
-    /* \^g-\^z → two-byte P8SCII command (byte 127 prefix + command char) */
-    test("p8scii-caret-command-z",
-         "x = \"\\^zhello\"",
-         "x = \"\\127zhello\"\n");
-
-    test("p8scii-caret-command-h",
-         "x = \"\\^hhello\"",
-         "x = \"\\127hhello\"\n");
-
-    /* \^- and \^+ cursor commands */
-    test("p8scii-caret-dash",
-         "x = \"\\^-hello\"",
-         "x = \"\\127-hello\"\n");
-
-    test("p8scii-caret-plus",
-         "x = \"\\^+hello\"",
-         "x = \"\\127+hello\"\n");
-
-    /* \^ with unknown char — should NOT be converted */
-    test("p8scii-caret-unknown",
-         "x = \"\\^(hello\"",
-         "x = \"\\^(hello\"\n");
+         "x = \"\\0061hello\"\n");
+    test("p8scii-caret-flag",
+         "x = \"\\^ihello\\^-i\"",
+         "x = \"\\006ihello\\006-i\"\n");
+    test("p8scii-caret-command-g",
+         "x = \"\\^ghello\"",
+         "x = \"\\006ghello\"\n");
+    test("p8scii-bg-color",
+         "?\"\\f0\\#7start\",-6,44+ay,6",
+         "print(\"\\f0\\0027start\",-6,44+ay,6)\n");
+    test("p8scii-move",
+         "x = \"a\\-jb\\|ec\\+ffd\"",
+         "x = \"a\\003jb\\004ec\\005ffd\"\n");
+    test("p8scii-repeat",
+         "x = \"\\*3a\"",
+         "x = \"\\0013a\"\n");
+    test("p8scii-lua-escapes-untouched",
+         "x = \"a\\nb\\tc\\\\d\\\"e\"",
+         "x = \"a\\nb\\tc\\\\d\\\"e\"\n");
+    /* ?print shorthand: string escapes are converted too */
+    test("question-print-escapes",
+         "?\"\\^i\"..t..\"\\^-i\"",
+         "print(\"\\006i\"..t..\"\\006-i\")\n");
+    /* glyph (UTF-8) as identifier in a compound assignment */
+    test("glyph-ident-compound",
+         "\xe2\xa7\x97+=1",
+         "_PG_29D7 = _PG_29D7 + (1)\n");
 
     /* --- != in prefix of compound assignment (celeste2.p8 bug) --- */
 

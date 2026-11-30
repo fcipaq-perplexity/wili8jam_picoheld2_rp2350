@@ -208,12 +208,14 @@ static int p8_print(lua_State *L) {
 
     int draw_x = x - p8_camera_x;
     int draw_y = y - p8_camera_y;
-    int tw = gfx_text_width(str, 4);
-    gfx_print(str, draw_x, draw_y, p8_draw_pal[c & 0xF]);
+    // full P8SCII: control codes, \f colours through the draw palette
+    int end_y;
+    int max_x = gfx_print_p8(str, draw_x, draw_y, p8_draw_pal[c & 0xF], p8_draw_pal,
+                             p8_mem + 0x5600, p8_mem[0x5f58], &end_y);
     p8_cursor_x = x;
-    p8_cursor_y = y + 6;
-    p8_last_print_w = tw;
-    lua_pushinteger(L, draw_x + tw);
+    p8_cursor_y = end_y + p8_camera_y + 6;
+    p8_last_print_w = max_x - draw_x;
+    lua_pushinteger(L, max_x);
     return 1;
 }
 
@@ -1841,6 +1843,9 @@ void p8_init(tlsf_t tlsf) {
     p8_mem = p8_mem_sram;
     memset(p8_mem, 0, P8_MEM_SIZE);
 
+    // Screen mode byte (poke(0x5f2c, 3) = 64x64 etc.) is read on every flip
+    gfx_set_screen_mode_ptr(p8_mem + 0x5f2c);
+
     // Point gfx framebuffer at PICO-8 screen memory (0x6000-0x7FFF)
     // so that pset/pget and memcpy/peek/poke share the same buffer
     if (p8_mem)
@@ -1948,6 +1953,13 @@ void p8_register_api(lua_State *L) {
 
     // String
     lua_register(L, "sub", p8_sub);
+    // PICO-8 globals that are table.* functions in Lua 5.4
+    lua_getglobal(L, "table");
+    if (lua_istable(L, -1)) {
+        lua_getfield(L, -1, "unpack"); lua_setglobal(L, "unpack");
+        lua_getfield(L, -1, "pack");   lua_setglobal(L, "pack");
+    }
+    lua_pop(L, 1);
     lua_register(L, "chr", p8_chr);
     lua_register(L, "ord", p8_ord);
     lua_register(L, "tostr", p8_tostr);

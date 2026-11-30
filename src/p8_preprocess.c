@@ -160,7 +160,9 @@ void p8_preprocess_set_p8scii(bool enable) {
 }
 
 static bool is_ident_char(char c) {
-    return isalnum((unsigned char)c) || c == '_';
+    /* Bytes >= 0x80 are P8SCII glyphs (raw, .p8.png) or parts of UTF-8 glyphs
+       (.p8). PICO-8 allows glyphs in identifiers ("⧗+=1", "btn(⬅️)"). */
+    return isalnum((unsigned char)c) || c == '_' || (unsigned char)c >= 0x80;
 }
 
 /* --- Per-line transforms --- */
@@ -945,30 +947,20 @@ static bool transform_chars(buf_t *out, const char *line, size_t len,
             i++;
             while (i < len) {
                 if (line[i] == '\\' && i + 1 < len) {
-                    if (line[i+1] == '^' && i + 2 < len) {
-                        /* \^X → Lua numeric escape for P8SCII control code */
-                        char hex = line[i+2];
-                        int val = -1;
-                        if (hex >= '0' && hex <= '9') val = hex - '0';
-                        else if (hex >= 'a' && hex <= 'f') val = hex - 'a' + 10;
-                        else if (hex >= 'A' && hex <= 'F') val = hex - 'A' + 10;
-                        if (val >= 0) {
-                            char esc[5];
-                            snprintf(esc, sizeof(esc), "\\%d", val);
-                            buf_puts(out, esc);
-                            i += 3;
-                            continue;
-                        }
-                        /* \^g-\^z and \^- \^+ \^# → two-byte P8SCII command:
-                           byte 127 (prefix) followed by the command character */
-                        if ((hex >= 'g' && hex <= 'z') ||
-                            hex == '-' || hex == '+' || hex == '#' ||
-                            hex == '*' || hex == '!' || hex == '|') {
-                            buf_puts(out, "\\127");
-                            buf_putc(out, hex);
-                            i += 3;
-                            continue;
-                        }
+                    /* P8SCII control escapes Lua doesn't know -> codes 1..6
+                       (always 3 digits, so "\^1" can't become "\61"):
+                       \* 1 repeat, \# 2 background, \- 3 move x,
+                       \| 4 move y, \+ 5 move xy, \^ 6 special command.
+                       \a \b \t \n \v \f \r are the same in Lua and P8SCII. */
+                    char e = line[i+1];
+                    int code = e == '*' ? 1 : e == '#' ? 2 : e == '-' ? 3 :
+                               e == '|' ? 4 : e == '+' ? 5 : e == '^' ? 6 : 0;
+                    if (code) {
+                        char esc[6];
+                        snprintf(esc, sizeof(esc), "\\%03d", code);
+                        buf_puts(out, esc);
+                        i += 2;
+                        continue;
                     }
                     /* Regular escape — copy both chars */
                     buf_putc(out, line[i]);
@@ -1223,7 +1215,9 @@ static bool transform_line_content(buf_t *out, const char *line, size_t len,
             while (expr_len > 0 && (line[expr_start + expr_len - 1] == ' ' ||
                                      line[expr_start + expr_len - 1] == '\t'))
                 expr_len--;
-            buf_append(out, line + expr_start, expr_len);
+            /* expression through transform_chars: string escapes (\^i ...),
+               glyphs, != etc. */
+            transform_chars(out, line + expr_start, expr_len, in_long, long_level);
             buf_puts(out, ")");
             /* Append the comment (transformed) if present */
             if (comment_pos < len - expr_start) {
@@ -1267,9 +1261,10 @@ static bool transform_line_content(buf_t *out, const char *line, size_t len,
 
                 /* Emit: [prefix] LHS = LHS op (RHS) */
                 transform_chars(out, line, lhs_start, in_long, long_level); /* prefix before LHS */
-                buf_append(out, line + lhs_start, lhs_end - lhs_start);  /* LHS */
+                /* LHS (through transform_chars: glyph names -> _PG_XXXX) */
+                transform_chars(out, line + lhs_start, lhs_end - lhs_start, in_long, long_level);
                 buf_puts(out, " = ");
-                buf_append(out, line + lhs_start, lhs_end - lhs_start);  /* LHS */
+                transform_chars(out, line + lhs_start, lhs_end - lhs_start, in_long, long_level);
                 buf_putc(out, ' ');
                 buf_puts(out, op_str);
                 buf_puts(out, " (");

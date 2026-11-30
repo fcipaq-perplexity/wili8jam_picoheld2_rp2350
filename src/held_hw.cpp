@@ -347,6 +347,27 @@ static color_palette_t hw_pal = nullptr;   // 256 x RGB565, read live by the CLU
 static int scale_mode = HELD_SCALE_CROP;
 static uint8_t lut_x[LCD_W];               // LCD column -> PICO-8 column
 static uint8_t lut_y[LCD_H];               // LCD row    -> PICO-8 row
+// Effective tables for the current PICO-8 screen mode (poke 0x5f2c):
+//   1/2/3 = horizontal / vertical / both stretch (3 = 64x64 mode),
+//   5/6/7 = horizontal / vertical / both mirror, others = normal
+static uint8_t eff_x[LCD_W], eff_y[LCD_H];
+static int eff_mode = -1, eff_scale = -1;
+
+static inline uint8_t mode_map(uint8_t v, bool stretch, bool mirror) {
+    if (stretch) return (uint8_t)(v >> 1);
+    if (mirror && v >= 64) return (uint8_t)(127 - v);
+    return v;
+}
+
+static void build_eff_luts(int mode, int scale) {
+    if (mode == eff_mode && scale == eff_scale) return;
+    bool sx = (mode == 1 || mode == 3), sy = (mode == 2 || mode == 3);
+    bool mx = (mode == 5 || mode == 7), my = (mode == 6 || mode == 7);
+    for (int i = 0; i < LCD_W; i++) eff_x[i] = mode_map(lut_x[i], sx, mx);
+    for (int i = 0; i < LCD_H; i++) eff_y[i] = mode_map(lut_y[i], sy, my);
+    eff_mode = mode;
+    eff_scale = scale;
+}
 
 // Each framebuffer gets its own 16-entry palette bank (FB0: 0..15, FB1: 16..31).
 // Only the bank of the (invisible) back buffer is rewritten, so screen palette
@@ -450,7 +471,8 @@ void held_lcd_set_frame_drop(bool enable) {
 }
 
 // Scale + palette + enqueue. Runs on core 1 (or core 0 before core 1 runs).
-static void present_now(const uint8_t *fb4, const uint8_t *disp_pal, const uint16_t *pal565) {
+static void present_now(const uint8_t *fb4, const uint8_t *disp_pal, const uint16_t *pal565, int mode) {
+    build_eff_luts(mode, scale_mode);
     gbuffer_t fb;
 #if HELD_LCD_NUM_FB > 1
     if (lcd->get_backbuffer(&fb) != LCD_SUCCESS) return;   // waits for a free buffer
@@ -472,7 +494,7 @@ static void present_now(const uint8_t *fb4, const uint8_t *disp_pal, const uint1
     color8_t *prev_row = nullptr;
     for (int y = 0; y < LCD_H; y++) {
         color8_t *row = fb.data + y * stride;
-        int sy = lut_y[y];
+        int sy = eff_y[y];
         if (sy == prev_sy) {
             memcpy(row, prev_row, LCD_W);
         } else {
@@ -483,7 +505,7 @@ static void present_now(const uint8_t *fb4, const uint8_t *disp_pal, const uint1
                 line[2 * x + 1] = (uint8_t)(bank + (pair >> 4));
             }
             for (int x = 0; x < LCD_W; x++)
-                row[x] = line[lut_x[x]];
+                row[x] = line[eff_x[x]];
             prev_sy = sy;
             prev_row = row;
         }
@@ -501,7 +523,8 @@ static void present_now(const uint8_t *fb4, const uint8_t *disp_pal, const uint1
 // write the palette and then the columns in scan order; writing all of them
 // takes ~1-2 ms, so we stay far ahead of the scan.
 // Returns the time spent writing (us), excluding the wait for vsync.
-static uint32_t present_vsync(const uint8_t *fb4, const uint8_t *disp_pal, const uint16_t *pal565) {
+static uint32_t present_vsync(const uint8_t *fb4, const uint8_t *disp_pal, const uint16_t *pal565, int mode) {
+    build_eff_luts(mode, scale_mode);
     gbuffer_t fb;
     if (lcd->get_fb(&fb) != LCD_SUCCESS) return 0;
     const int stride = fb.width;
@@ -517,21 +540,21 @@ static uint32_t present_vsync(const uint8_t *fb4, const uint8_t *disp_pal, const
     for (int i = 0; i < 16; i++) hw_pal[i] = pal[i];
 
     for (int c = LCD_W - 1; c >= 0; ) {
-        const int sx = lut_x[c];
+        const int sx = eff_x[c];
         const uint8_t *col = fb4 + (sx >> 1);
         const int sh = (sx & 1) * 4;
         color8_t *d = fb.data + c;
-        if (c > 0 && lut_x[c - 1] == sx) {
+        if (c > 0 && eff_x[c - 1] == sx) {
             // two identical columns (c, c-1)
             for (int y = 0; y < LCD_H; y++, d += stride) {
-                uint8_t px = (uint8_t)((col[lut_y[y] * (P8_W / 2)] >> sh) & 0x0F);
+                uint8_t px = (uint8_t)((col[eff_y[y] * (P8_W / 2)] >> sh) & 0x0F);
                 d[0] = px;
                 d[-1] = px;
             }
             c -= 2;
         } else {
             for (int y = 0; y < LCD_H; y++, d += stride)
-                d[0] = (uint8_t)((col[lut_y[y] * (P8_W / 2)] >> sh) & 0x0F);
+                d[0] = (uint8_t)((col[eff_y[y] * (P8_W / 2)] >> sh) & 0x0F);
             c -= 1;
         }
     }
@@ -545,6 +568,7 @@ static uint32_t present_vsync(const uint8_t *fb4, const uint8_t *disp_pal, const
 static uint8_t stage_fb4[P8_W * P8_H / 2];
 static uint8_t stage_pal[16];
 static bool stage_has_pal;
+static int stage_mode;
 static const uint16_t *stage_pal565;
 static volatile bool core1_busy = false;
 static volatile uint32_t present_us_sum = 0, present_count = 0;
@@ -554,10 +578,10 @@ static void core1_present_loop(void) {
     while (true) {
         (void)multicore_fifo_pop_blocking();
 #if HELD_LCD_NUM_FB == 1
-        present_us_sum += present_vsync(stage_fb4, stage_has_pal ? stage_pal : nullptr, stage_pal565);
+        present_us_sum += present_vsync(stage_fb4, stage_has_pal ? stage_pal : nullptr, stage_pal565, stage_mode);
 #else
         uint32_t t0 = time_us_32();
-        present_now(stage_fb4, stage_has_pal ? stage_pal : nullptr, stage_pal565);
+        present_now(stage_fb4, stage_has_pal ? stage_pal : nullptr, stage_pal565, stage_mode);
         present_us_sum += time_us_32() - t0;
 #endif
         present_count++;
@@ -566,11 +590,11 @@ static void core1_present_loop(void) {
     }
 }
 
-void held_lcd_present(const uint8_t *fb4, const uint8_t *disp_pal, const uint16_t *pal565) {
+void held_lcd_present(const uint8_t *fb4, const uint8_t *disp_pal, const uint16_t *pal565, int screen_mode) {
     if (!lcd) return;
 
     if (!core1_running) {
-        present_now(fb4, disp_pal, pal565);
+        present_now(fb4, disp_pal, pal565, screen_mode);
         return;
     }
 
@@ -591,6 +615,7 @@ void held_lcd_present(const uint8_t *fb4, const uint8_t *disp_pal, const uint16_
 
     memcpy(stage_fb4, fb4, sizeof(stage_fb4));
     stage_has_pal = (disp_pal != nullptr);
+    stage_mode = screen_mode;
     if (disp_pal) memcpy(stage_pal, disp_pal, 16);
     stage_pal565 = pal565;
     __dmb();

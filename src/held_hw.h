@@ -86,7 +86,9 @@ int  held_lcd_init(void);
 // disp_pal: optional 16-entry screen palette (may be NULL).
 // pal565:   16 RGB565 colours for the PICO-8 colour indices.
 // May block until the next vblank if no back buffer is free.
-void held_lcd_present(const uint8_t *fb4, const uint8_t *disp_pal, const uint16_t *pal565);
+// screen_mode: PICO-8 screen mode (0x5f2c): 1/2/3 stretch (3 = 64x64),
+// 5/6/7 mirror, anything else = normal.
+void held_lcd_present(const uint8_t *fb4, const uint8_t *disp_pal, const uint16_t *pal565, int screen_mode);
 
 // Frame drop mode (used by the cart game loop): if no back buffer is free,
 // held_lcd_present() skips the frame instead of waiting for the next vblank.

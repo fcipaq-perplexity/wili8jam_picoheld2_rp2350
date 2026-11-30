@@ -27,8 +27,14 @@ static uint8_t *p8_mem_cached;
 #define P8_SFX_SLOTS  64
 
 #define SAMPLE_RATE 22050
-// 1 tick = 1/128 second in samples
-#define SAMPLES_PER_TICK (SAMPLE_RATE / 128)  // ~172
+// One SFX speed unit ("tick") = 183 samples at 22050 Hz (PICO-8), i.e. a note
+// lasts speed * 183 samples.
+#define SAMPLES_PER_TICK 183
+// Vibrato LFO period: 16 ticks (~7.5 Hz)
+#define VIBRATO_PERIOD (SAMPLES_PER_TICK * 16)
+// Per-channel output gain (of 256): 4 channels at full volume stay near full
+// scale instead of clipping hard.
+#define CHANNEL_GAIN 102
 
 // ============================================================
 // PICO-8 Note Decoding (from virtual memory)
@@ -71,6 +77,19 @@ static __always_inline uint8_t sfx_loop_start(const uint8_t *mem, int sfx) {
 
 static __always_inline uint8_t sfx_loop_end(const uint8_t *mem, int sfx) {
     return mem[P8_SFX_BASE + sfx * P8_SFX_SIZE + 67];
+}
+
+// SFX loops if loop_start < loop_end
+static __always_inline bool sfx_loops(const uint8_t *mem, int sfx) {
+    return sfx_loop_start(mem, sfx) < sfx_loop_end(mem, sfx);
+}
+
+// Number of notes played: 32, or loop_start if loop_end == 0 and
+// loop_start > 0 (PICO-8 "SFX length")
+static __always_inline int sfx_length(const uint8_t *mem, int sfx) {
+    uint8_t ls = sfx_loop_start(mem, sfx), le = sfx_loop_end(mem, sfx);
+    if (le == 0 && ls > 0 && ls < P8_SFX_NOTES) return ls;
+    return P8_SFX_NOTES;
 }
 
 // ============================================================
@@ -209,6 +228,13 @@ typedef struct {
     uint32_t vibrato_inc_lo;   // phase_inc at -0.5 semitone
     uint32_t vibrato_inc_hi;   // phase_inc at +0.5 semitone
 
+    // Previous note (slide starts from it)
+    uint32_t prev_inc;       // phase_inc of the previous note
+    float    prev_vol;       // volume of the previous note
+
+    // Arpeggio: pitches of the current group of 4 notes
+    uint8_t  arp_pitch[4];
+
     // Music ownership
     bool     music_owned;    // true if this channel is playing for the music sequencer
 } sfx_ch_t;
@@ -227,6 +253,7 @@ typedef struct {
     // Fade state (ISR-safe: integer arithmetic only)
     int  fade_samples_total; // total samples in fade (0 = no fade)
     int  fade_samples_left;  // remaining samples (counts down)
+    int  pattern_samples_left; // samples until the next pattern
 } music_state_t;
 
 static music_state_t music;
@@ -266,6 +293,9 @@ static inline int16_t __not_in_flash_func(wave_sample)(uint8_t waveform, uint32_
 // ============================================================
 
 static void __not_in_flash_func(start_note)(sfx_ch_t *ch, const uint8_t *mem) {
+    // remember the note that was playing (slide starts from it)
+    ch->prev_inc = ch->phase_inc;
+    ch->prev_vol = ch->target_vol;
     ch->cur_note = decode_note(mem, ch->sfx_num, ch->note_idx);
     ch->target_vol = (float)ch->cur_note.volume / 7.0f;
     ch->tick = 0;
@@ -285,14 +315,12 @@ static void __not_in_flash_func(start_note)(sfx_ch_t *ch, const uint8_t *mem) {
 
     // Effect-specific init (all from precomputed RAM tables — no powf/sinf)
     switch (ch->cur_note.effect) {
-    case 1: { // Slide — glide from current freq to next note's freq
-        ch->slide_inc_start = ch->phase_inc;
-        int np = ch->next_note.pitch;
-        if (np < 0) np = 0;
-        if (np > 63) np = 63;
-        ch->slide_inc_end = pitch_to_phase_inc[np];
-        ch->slide_vol_start = ch->target_vol;
-        ch->slide_vol_end = (float)ch->next_note.volume / 7.0f;
+    case 1: { // Slide — glide from the previous note to this note (PICO-8)
+        ch->slide_inc_start = ch->prev_inc ? ch->prev_inc : ch->phase_inc;
+        ch->slide_inc_end = ch->phase_inc;
+        ch->slide_vol_start = ch->prev_vol;
+        ch->slide_vol_end = ch->target_vol;
+        ch->cur_vol = ch->slide_vol_start;
         break;
     }
     case 2: { // Vibrato — use precomputed ±0.5 semitone tables
@@ -307,6 +335,14 @@ static void __not_in_flash_func(start_note)(sfx_ch_t *ch, const uint8_t *mem) {
     case 5: // Fade out — volume ramps from target to 0
         ch->cur_vol = ch->target_vol;
         break;
+    case 6: case 7: { // Arpeggio — the 4 notes of the current group
+        ch->vibrato_counter = 0;
+        int g = ch->note_idx & ~3;
+        for (int k = 0; k < 4; k++)
+            ch->arp_pitch[k] = decode_note(mem, ch->sfx_num, g + k).pitch;
+        ch->cur_vol = ch->target_vol;
+        break;
+    }
     default:
         ch->cur_vol = ch->target_vol;
         break;
@@ -341,15 +377,14 @@ static inline void __not_in_flash_func(apply_effect)(sfx_ch_t *ch) {
     }
     case 2: { // Vibrato — triangle LFO between precomputed lo/hi phase_inc
         ch->vibrato_counter++;
-        // LFO period = SAMPLES_PER_TICK (~172 samples = one full cycle)
-        uint32_t lfo_pos = ch->vibrato_counter % SAMPLES_PER_TICK;
-        uint32_t half = SAMPLES_PER_TICK / 2;
-        // Triangle LFO: 0→1→0 over one period
+        // Triangle LFO, period VIBRATO_PERIOD (~7.5 Hz)
+        uint32_t lfo_pos = ch->vibrato_counter % VIBRATO_PERIOD;
+        uint32_t half = VIBRATO_PERIOD / 2;
         uint32_t t;
         if (lfo_pos < half)
             t = (lfo_pos * 256) / half;        // 0..255
         else
-            t = ((SAMPLES_PER_TICK - lfo_pos) * 256) / half; // 255..0
+            t = ((VIBRATO_PERIOD - lfo_pos) * 256) / half; // 255..0
         // Lerp between lo and hi
         int32_t lo = (int32_t)ch->vibrato_inc_lo;
         int32_t hi = (int32_t)ch->vibrato_inc_hi;
@@ -373,19 +408,11 @@ static inline void __not_in_flash_func(apply_effect)(sfx_ch_t *ch) {
         if (spn > 0)
             ch->cur_vol = ch->target_vol * (float)(spn - ch->tick) / (float)spn;
         break;
-    case 6: { // Arpeggio fast (cycle 0, +4, +7 semitones every tick)
-        static const int arp_offsets[3] = {0, 4, 7};
-        int arp_step = (ch->tick / SAMPLES_PER_TICK) % 3;
-        int p = (ch->cur_note.pitch + arp_offsets[arp_step]) & 63;
-        ch->phase_inc = pitch_to_phase_inc[p];
-        ch->cur_vol = ch->target_vol;
-        break;
-    }
-    case 7: { // Arpeggio slow (cycle 0, +4, +7 every 2 ticks)
-        static const int arp_offsets[3] = {0, 4, 7};
-        int arp_step = (ch->tick / (SAMPLES_PER_TICK * 2)) % 3;
-        int p = (ch->cur_note.pitch + arp_offsets[arp_step]) & 63;
-        ch->phase_inc = pitch_to_phase_inc[p];
+    case 6:   // Arpeggio fast: cycle through the 4 notes of the group, 4 ticks each
+    case 7: { // Arpeggio slow: 8 ticks each
+        int step_len = SAMPLES_PER_TICK * (ch->cur_note.effect == 6 ? 4 : 8);
+        int k = (ch->vibrato_counter++ / step_len) & 3;
+        ch->phase_inc = pitch_to_phase_inc[ch->arp_pitch[k] & 63];
         ch->cur_vol = ch->target_vol;
         break;
     }
@@ -457,6 +484,28 @@ static void __not_in_flash_func(music_start_pattern)(int pat) {
 
     int addr = P8_MUSIC_BASE + pat * 4;
 
+    // Pattern length (PICO-8): the leftmost non-looping channel; if every
+    // channel loops, the leftmost channel. Length = notes * speed ticks.
+    {
+        int master = -1;
+        for (int c = 0; c < NUM_CHANNELS && master < 0; c++) {
+            uint8_t b = mem[addr + c];
+            if (!(b & 0x40) && !sfx_loops(mem, b & 0x3F)) master = b & 0x3F;
+        }
+        for (int c = 0; c < NUM_CHANNELS && master < 0; c++) {
+            uint8_t b = mem[addr + c];
+            if (!(b & 0x40)) master = b & 0x3F;
+        }
+        if (master >= 0) {
+            int spd = sfx_speed(mem, master);
+            if (spd == 0) spd = 1;
+            int notes = sfx_loops(mem, master) ? P8_SFX_NOTES : sfx_length(mem, master);
+            music.pattern_samples_left = notes * spd * SAMPLES_PER_TICK;
+        } else {
+            music.pattern_samples_left = P8_SFX_NOTES * SAMPLES_PER_TICK;  // empty pattern
+        }
+    }
+
     for (int c = 0; c < NUM_CHANNELS; c++) {
         if (!(music.channel_mask & (1 << c))) continue;
 
@@ -474,8 +523,10 @@ static void __not_in_flash_func(music_start_pattern)(int pat) {
         sfx_ch_t *ch = &sfx_channels[c];
         ch->sfx_num = sfx_num;
         ch->note_idx = 0;
-        ch->note_end = P8_SFX_NOTES;
+        ch->note_end = sfx_length(mem, sfx_num);
         ch->music_owned = true;
+        ch->phase_inc = 0;
+        ch->target_vol = 0.0f;
 
         uint8_t spd = sfx_speed(mem, sfx_num);
         if (spd == 0) spd = 1;
@@ -507,7 +558,7 @@ static inline int16_t __not_in_flash_func(channel_sample)(sfx_ch_t *ch) {
                                &ch->noise_lfsr, &ch->noise_last_idx);
 
     // Apply volume
-    int32_t sample = ((int32_t)raw * (int32_t)(ch->cur_vol * 255.0f)) >> 8;
+    int32_t sample = ((int32_t)raw * (int32_t)(ch->cur_vol * CHANNEL_GAIN)) >> 8;
 
     // Advance phase
     ch->phase += ch->phase_inc;
@@ -528,23 +579,9 @@ static inline int16_t __not_in_flash_func(channel_sample)(sfx_ch_t *ch) {
         }
 
         if (ch->note_idx >= ch->note_end) {
-            // SFX finished
+            // SFX finished (a music channel stays reserved until the pattern
+            // ends - the pattern timer in p8_sfx_mix_sample() advances music)
             ch->sfx_num = -1;
-
-            // If music-owned, check if all music channels are done
-            if (ch->music_owned) {
-                ch->music_owned = false;
-                bool all_done = true;
-                for (int c = 0; c < NUM_CHANNELS; c++) {
-                    if (sfx_channels[c].music_owned && sfx_channels[c].sfx_num >= 0) {
-                        all_done = false;
-                        break;
-                    }
-                }
-                if (all_done) {
-                    music_advance();
-                }
-            }
             return (int16_t)sample;
         }
 
@@ -610,9 +647,12 @@ void p8_sfx_play(int n, int channel, int offset, int length) {
     sfx_ch_t *ch = &sfx_channels[channel];
     ch->sfx_num = n;
     ch->note_idx = (offset >= 0 && offset < P8_SFX_NOTES) ? offset : 0;
-    ch->note_end = (length > 0 && ch->note_idx + length <= P8_SFX_NOTES)
-                   ? ch->note_idx + length : P8_SFX_NOTES;
+    int slen = sfx_length(mem, n);
+    ch->note_end = (length > 0 && ch->note_idx + length <= slen)
+                   ? ch->note_idx + length : slen;
     ch->music_owned = false;
+    ch->phase_inc = 0;
+    ch->target_vol = 0.0f;
 
     uint8_t spd = sfx_speed(mem, n);
     if (spd == 0) spd = 1;
@@ -691,6 +731,10 @@ void p8_music_stop(void) {
 }
 
 int16_t __not_in_flash_func(p8_sfx_mix_sample)(void) {
+    // Music: advance to the next pattern when the current one's time is up
+    if (music.playing && --music.pattern_samples_left <= 0)
+        music_advance();
+
     int32_t mix = 0;
     for (int c = 0; c < NUM_CHANNELS; c++) {
         int32_t s = channel_sample(&sfx_channels[c]);

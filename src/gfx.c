@@ -5,6 +5,8 @@
 
 #include "gfx.h"
 #include <string.h>
+#include <ctype.h>
+#include <stdbool.h>
 
 #include "lua.h"
 #include "lauxlib.h"
@@ -18,6 +20,9 @@
 #define FB4_SIZE (GFX_WIDTH * GFX_HEIGHT / 2)
 static uint8_t fb4_default[FB4_SIZE];
 static uint8_t *fb4 = fb4_default;
+
+// PICO-8 screen mode byte (0x5f2c in PICO-8 memory), NULL = normal
+static const uint8_t *gfx_screen_mode = NULL;
 
 // Display palette: if set, maps framebuffer color → display color before palette lookup
 static const uint8_t *gfx_disp_pal = NULL;
@@ -600,235 +605,310 @@ static inline void draw_char_bg(int x, int y, int w, int bg_col) {
         }
 }
 
-void gfx_print_w(const char *str, int x, int y, int c, int char_w) {
-    uint8_t col = c & 0xF;
-    int bg_col = -1; // -1 = no background, 0-15 = draw bg rect
-    int ox = x;
+// ---------------------------------------------------------------------------
+// P8SCII text rendering (PICO-8 manual, "P8SCII Control Codes").
+//
+// Control codes (Lua escapes; the preprocessor maps \* \# \- \| \+ \^ to 1..6):
+//   1 \*  P0     repeat next character P0 times
+//   2 \#  P0     solid background colour P0
+//   3 \-  P0     move cursor x by P0-16
+//   4 \|  P0     move cursor y by P0-16
+//   5 \+  P0 P1  move cursor by P0-16, P1-16
+//   6 \^  cmd    special command / flag (see below)
+//   7 \a  ...    audio (skipped)
+//   8 \b         backspace          9 \t   tab
+//  10 \n         newline           11 \v  P0 c  decorate previous char (skipped)
+//  12 \f  P0     foreground colour 13 \r   carriage return
+//  14/15         custom / default font (ignored)
+// Parameters are single characters: 0-9 -> 0-9, a-z -> 10-35.
+// \^ commands: 1-9 skip frames, c P0 cls, d P0 delay, g home, h set home,
+//   j P0 P1 jump to (P0*4, P1*4), r P0 wrap, s P0 tab width, x P0 / y P0 char
+//   size, @ / ! poke (skipped); flags w wide, t tall, i invert, # solid
+//   background, p pinball (= wide + tall), b / = (ignored); "-" before a flag
+//   clears it.
+// ---------------------------------------------------------------------------
+
+static int p8_param(unsigned char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'z') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'Z') return c - 'A' + 10;
+    return 0;
+}
+
+typedef struct {
+    int x, y;                // cursor
+    int home_x, home_y;
+    int col;                 // foreground (already mapped through the draw palette)
+    int bg;                  // solid background colour, -1 = none
+    bool wide, tall, invert, solid;
+    int char_w, char_h;      // advance of a normal char / line height
+    int tab_w;
+    int max_x;               // right-most pixel reached
+    const uint8_t *pal;      // draw palette for \f / \# colours (NULL = identity)
+    bool draw;
+    const uint8_t *cfont;    // custom font (PICO-8 0x5600), NULL = none
+    bool custom;             // currently printing with the custom font
+} p8txt_t;
+
+// Draw one glyph cell. bits(row, col) from the font: lsb_left = font_4x6 /
+// special font layout (bit 0 = left), else MSB-left (wide glyphs).
+static void p8txt_glyph(p8txt_t *t, const uint8_t *glyph, int gw, bool lsb_left) {
+    int sx = t->wide ? 2 : 1, sy = t->tall ? 2 : 1;
+    int cw = (gw == 4 ? t->char_w : t->char_w * 2) * sx;
+    int chh = 6 * sy;
+    if (t->draw) {
+        int bg = t->bg;
+        if (bg < 0 && t->solid) bg = 0;
+        for (int row = 0; row < 6; row++) {
+            uint8_t bits = glyph[row];
+            for (int c = 0; c < gw; c++) {
+                bool on = lsb_left ? (bits >> c) & 1 : (bits >> (7 - c)) & 1;
+                int pc = -1;
+                if (t->invert) pc = on ? bg : t->col;     // glyph cut out of a filled cell
+                else           pc = on ? t->col : bg;
+                if (pc < 0) continue;
+                for (int yy = 0; yy < sy; yy++)
+                    for (int xx = 0; xx < sx; xx++) {
+                        int px = t->x + c * sx + xx, py = t->y + row * sy + yy;
+                        if (in_bounds(px, py)) pset_fast(px, py, pc);
+                    }
+            }
+            // fill the spacing column(s) between glyph width and advance
+            int fill = t->invert ? t->col : bg;
+            if (fill >= 0)
+                for (int c = gw * sx; c < cw; c++)
+                    for (int yy = 0; yy < sy; yy++) {
+                        int px = t->x + c, py = t->y + row * sy + yy;
+                        if (in_bounds(px, py)) pset_fast(px, py, fill);
+                    }
+        }
+    }
+    (void)chh;
+    t->x += cw;
+    if (t->x > t->max_x) t->max_x = t->x;
+}
+
+// Custom font glyph (PICO-8 manual "Custom Font"): header at 0x5600
+// [0] width of chars < 128, [1] width of chars >= 128, [2] height,
+// [3] x offset, [4] y offset; glyph c = 8 bytes at 0x5600 + c*8, one byte per
+// row, bit 0 = leftmost pixel.
+static void p8txt_glyph_custom(p8txt_t *t, int code) {
+    const uint8_t *f = t->cfont;
+    int w = code < 128 ? f[0] : f[1];
+    int h = f[2] > 8 ? 8 : f[2];
+    int ox = (int8_t)f[3], oy = (int8_t)f[4];
+    int sx = t->wide ? 2 : 1, sy = t->tall ? 2 : 1;
+    const uint8_t *g = f + code * 8;
+    if (t->draw) {
+        int bg = t->bg;
+        if (bg < 0 && t->solid) bg = 0;
+        for (int row = 0; row < h; row++) {
+            uint8_t bits = g[row];
+            for (int c = 0; c < (w > 8 ? 8 : w); c++) {
+                bool on = (bits >> c) & 1;
+                int pc = t->invert ? (on ? bg : t->col) : (on ? t->col : bg);
+                if (pc < 0) continue;
+                for (int yy = 0; yy < sy; yy++)
+                    for (int xx = 0; xx < sx; xx++) {
+                        int px = t->x + (c + ox) * sx + xx, py = t->y + (row + oy) * sy + yy;
+                        if (in_bounds(px, py)) pset_fast(px, py, pc);
+                    }
+            }
+        }
+    }
+    t->x += w * sx;
+    if (t->x > t->max_x) t->max_x = t->x;
+}
+
+static int p8txt_mapcol(const p8txt_t *t, int c) {
+    c &= 0xF;
+    return t->pal ? (t->pal[c] & 0xF) : c;
+}
+
+// Render (or just measure) a P8SCII string. Returns the right-most x.
+static int p8txt_run(p8txt_t *t, const char *str) {
+    int repeat = 1;
     while (*str) {
         unsigned char ch = (unsigned char)*str;
 
-        // P8SCII control codes (bytes 1-15, excluding newline 10)
-        if (ch >= 1 && ch <= 15 && ch != '\n') {
-            col = ch & 0xF;
+        if (ch < 16 && ch != '\n') {
             str++;
+            switch (ch) {
+            case 1: repeat = *str ? p8_param((unsigned char)*str++) : 1; if (repeat < 1) repeat = 0; break;
+            case 2: if (*str) t->bg = p8txt_mapcol(t, p8_param((unsigned char)*str++)); break;
+            case 3: if (*str) t->x += p8_param((unsigned char)*str++) - 16; break;
+            case 4: if (*str) t->y += p8_param((unsigned char)*str++) - 16; break;
+            case 5:
+                if (*str) t->x += p8_param((unsigned char)*str++) - 16;
+                if (*str) t->y += p8_param((unsigned char)*str++) - 16;
+                break;
+            case 6: {                                   // \^ special command
+                if (!*str) break;
+                unsigned char cmd = (unsigned char)*str++;
+                bool on = true;
+                if (cmd == '-' && *str) { on = false; cmd = (unsigned char)*str++; }
+                switch (cmd) {
+                case 'w': t->wide = on; break;
+                case 't': t->tall = on; break;
+                case 'p': t->wide = t->tall = on; break;
+                case 'i': t->invert = on; break;
+                case '#': t->solid = on; break;
+                case 'b': case '=': break;
+                case 'g': t->x = t->home_x; t->y = t->home_y; break;
+                case 'h': t->home_x = t->x; t->home_y = t->y; break;
+                case 'c':
+                    if (*str) {
+                        int c = p8txt_mapcol(t, p8_param((unsigned char)*str++));
+                        if (t->draw) gfx_cls(c);
+                        t->x = t->home_x = 0; t->y = t->home_y = 0;
+                    }
+                    break;
+                case 'j':
+                    if (*str) t->x = p8_param((unsigned char)*str++) * 4;
+                    if (*str) t->y = p8_param((unsigned char)*str++) * 4;
+                    break;
+                case 's': if (*str) t->tab_w = p8_param((unsigned char)*str++); break;
+                case 'x': if (*str) t->char_w = p8_param((unsigned char)*str++); break;
+                case 'y': if (*str) t->char_h = p8_param((unsigned char)*str++); break;
+                case 'd': case 'r': if (*str) str++; break;
+                case '@': {                              // \^@aaaannnn + n raw bytes
+                    int n = 0;
+                    for (int k = 0; k < 8 && *str; k++) {
+                        unsigned char hc = (unsigned char)*str++;
+                        if (k >= 4) n = n * 16 + p8_param(hc);
+                    }
+                    while (n-- > 0 && *str) str++;
+                    break;
+                }
+                case '!': return t->max_x;               // poke rest of string: stop
+                default: break;                          // 1-9 (skip frames), unknown
+                }
+                break;
+            }
+            case 7:                                      // \a audio: skip its spec
+                while (*str && (isalnum((unsigned char)*str) || strchr(".#-+<>", *str))) str++;
+                break;
+            case 8: t->x -= t->char_w * (t->wide ? 2 : 1); break;
+            case 9: {
+                int tw = t->tab_w > 0 ? t->tab_w : 16;
+                int rel = t->x - t->home_x;
+                t->x = t->home_x + (rel / tw + 1) * tw;
+                break;
+            }
+            case 11: if (*str) str++; if (*str) str++; break;   // \v decoration: skip
+            case 12: if (*str) t->col = p8txt_mapcol(t, p8_param((unsigned char)*str++)); break;
+            case 13: t->x = t->home_x; break;
+            case 14:                                     // custom font on
+                if (t->cfont) { t->custom = true; t->char_h = t->cfont[2] ? t->cfont[2] : 6; }
+                break;
+            case 15: t->custom = false; t->char_h = 6; break;   // default font
+            default: break;
+            }
             continue;
         }
 
         if (ch == '\n') {
             str++;
-            x = ox;
-            y += 6;
+            t->x = t->home_x;
+            t->y += t->char_h * (t->tall ? 2 : 1);
             continue;
         }
 
-        // P8SCII command prefix (byte 127): next byte is the command
-        if (ch == 127) {
-            str++;
-            if (*str) {
-                unsigned char cmd = (unsigned char)*str;
-                str++;
-                switch (cmd) {
-                    case 'h': x = ox; y = 0; break;          // home
-                    case 'i': x = (x / (char_w * 4) + 1) * (char_w * 4); break; // tab
-                    case 'j': x = ox; y += 6; break;          // linefeed
-                    case 'k': bg_col = -1; break;              // decoration off
-                    case 'l': x = ox; break;                   // start of line (same as CR)
-                    case 'm': x = ox; break;                   // carriage return
-                    case 'o': break;                           // decoration on (uses current d)
-                    case '-': x += char_w; break;              // skip right
-                    case '+': y += 6; break;                   // skip down
-                    case '#': x += char_w * 2; break;          // skip right (wide)
-                    case 'x': if (*str) x = (unsigned char)*str++; break; // set X
-                    case 'y': if (*str) y = (unsigned char)*str++; break; // set Y
-                    case 'c': if (*str) str++; break;          // cursor char (consume)
-                    case 'd': if (*str) { unsigned char dv = (unsigned char)*str++; bg_col = dv ? (dv & 0xF) : -1; } break;
-                    case 's': if (*str) { p8_sfx_play((unsigned char)*str++, -1, 0, 32); } break;
-                    case 'w': if (*str) str++; break;          // delay (consume, no-op)
-                    // Commands with param byte — consume to keep stream aligned
-                    case 'g': case 'n': case 'p': case 'q':
-                    case 'r': case 't': case 'u': case 'v':
-                        if (*str) str++;
-                        break;
-                    default: break;
-                }
-            }
-            continue;
-        }
-
-        // P8SCII special display chars (16-31) — render as 4px glyphs
-        if (ch >= 16 && ch <= 31) {
-            str++;
-            if (bg_col >= 0) draw_char_bg(x, y, char_w, bg_col);
-            const uint8_t *glyph = font_p8_special[ch - 16];
-            for (int row = 0; row < 6; row++) {
-                uint8_t bits = glyph[row];
-                for (int col_idx = 0; col_idx < 4; col_idx++) {
-                    if (bits & (1 << col_idx)) {
-                        int px = x + col_idx;
-                        int py = y + row;
-                        if (in_bounds(px, py))
-                            pset_fast(px, py, col);
-                    }
-                }
-            }
-            x += char_w;
-            continue;
-        }
-
-        // UTF-8 multi-byte → decode and look up P8SCII glyph.
-        // Not valid UTF-8 (raw P8SCII from a .p8.png cart, e.g. katakana
-        // 0xC0+) -> falls through to the raw P8SCII path below.
+        // ----- printable character: P8SCII code -----
+        int code;
         if (ch >= 0xC0 && utf8_valid_seq(str)) {
             uint32_t cp = decode_utf8(&str);
             int p8 = (cp > 0) ? unicode_to_p8scii(cp) : -1;
-            if (p8 >= 128) {
-                // Wide P8SCII character (8px)
-                if (bg_col >= 0) draw_char_bg(x, y, char_w * 2, bg_col);
-                const uint8_t *glyph = font_p8_wide[p8 - 128];
-                for (int row = 0; row < 6; row++) {
-                    uint8_t bits = glyph[row];
-                    for (int col_idx = 0; col_idx < 8; col_idx++) {
-                        if (bits & (0x80 >> col_idx)) {
-                            int px = x + col_idx;
-                            int py = y + row;
-                            if (in_bounds(px, py))
-                                pset_fast(px, py, col);
-                        }
-                    }
-                }
-                x += char_w * 2; // double width
-            } else if (p8 >= 16 && p8 <= 31) {
-                // Special display char (4px)
-                if (bg_col >= 0) draw_char_bg(x, y, char_w, bg_col);
-                const uint8_t *glyph = font_p8_special[p8 - 16];
-                for (int row = 0; row < 6; row++) {
-                    uint8_t bits = glyph[row];
-                    for (int col_idx = 0; col_idx < 4; col_idx++) {
-                        if (bits & (1 << col_idx)) {
-                            int px = x + col_idx;
-                            int py = y + row;
-                            if (in_bounds(px, py))
-                                pset_fast(px, py, col);
-                        }
-                    }
-                }
-                x += char_w;
-            } else {
-                // Unknown → render '?'
-                if (bg_col >= 0) draw_char_bg(x, y, char_w, bg_col);
-                const uint8_t *glyph = font_4x6['?' - 32];
-                for (int row = 0; row < 6; row++) {
-                    uint8_t bits = glyph[row];
-                    for (int col_idx = 0; col_idx < 4; col_idx++) {
-                        if (bits & (1 << col_idx)) {
-                            int px = x + col_idx;
-                            int py = y + row;
-                            if (in_bounds(px, py))
-                                pset_fast(px, py, col);
-                        }
-                    }
-                }
-                x += char_w;
-            }
-            continue;
-        }
-
-        // Raw P8SCII byte 128-255 (single-byte, not UTF-8)
-        if (ch >= 128) {
+            code = p8 >= 16 ? p8 : '?';
+        } else {
             str++;
-            if (bg_col >= 0) draw_char_bg(x, y, char_w * 2, bg_col);
-            const uint8_t *glyph = font_p8_wide[ch - 128];
-            for (int row = 0; row < 6; row++) {
-                uint8_t bits = glyph[row];
-                for (int col_idx = 0; col_idx < 8; col_idx++) {
-                    if (bits & (0x80 >> col_idx)) {
-                        int px = x + col_idx;
-                        int py = y + row;
-                        if (in_bounds(px, py))
-                            pset_fast(px, py, col);
-                    }
-                }
-            }
-            x += char_w * 2;
-            continue;
+            code = ch;
         }
-
-        str++;
-        // ASCII range
-        if (ch < 32 || ch > 126) ch = '?';
-        if (bg_col >= 0) draw_char_bg(x, y, char_w, bg_col);
-        const uint8_t *glyph = font_4x6[ch - 32];
-        for (int row = 0; row < 6; row++) {
-            uint8_t bits = glyph[row];
-            for (int col_idx = 0; col_idx < 4; col_idx++) {
-                if (bits & (1 << col_idx)) {
-                    int px = x + col_idx;
-                    int py = y + row;
-                    if (in_bounds(px, py))
-                        pset_fast(px, py, col);
-                }
+        for (int r = 0; r < repeat; r++) {
+            if (t->custom && t->cfont && code >= 16) {
+                p8txt_glyph_custom(t, code);
+            } else if (code >= 128) {
+                p8txt_glyph(t, font_p8_wide[code - 128], 8, false);
+            } else if (code >= 16 && code <= 31) {
+                p8txt_glyph(t, font_p8_special[code - 16], 4, true);
+            } else {
+                int a = (code < 32 || code > 126) ? '?' : code;
+                p8txt_glyph(t, font_4x6[a - 32], 4, true);
             }
         }
-        x += char_w;
+        repeat = 1;
     }
+    return t->max_x;
+}
+
+static void p8txt_init(p8txt_t *t, int x, int y, int c, int char_w, const uint8_t *pal, bool draw) {
+    memset(t, 0, sizeof(*t));
+    t->x = t->home_x = t->max_x = x;
+    t->y = t->home_y = y;
+    t->col = c & 0xF;
+    t->bg = -1;
+    t->char_w = char_w;
+    t->char_h = 6;
+    t->tab_w = 16;
+    t->pal = pal;
+    t->draw = draw;
+}
+
+int gfx_print_p8(const char *str, int x, int y, int c, const uint8_t *pal,
+                 const uint8_t *cfont, uint8_t attrs, int *end_y) {
+    p8txt_t t;
+    p8txt_init(&t, x, y, c, 4, pal, true);
+    t.cfont = cfont;
+    if (attrs & 0x01) {               // 0x5f58 bit 0: default attributes enabled
+        t.wide   = attrs & 0x04;
+        t.tall   = attrs & 0x08;
+        t.solid  = attrs & 0x10;
+        t.invert = attrs & 0x20;
+        if ((attrs & 0x80) && cfont) {
+            t.custom = true;
+            t.char_h = cfont[2] ? cfont[2] : 6;
+        }
+    }
+    int mx = p8txt_run(&t, str);
+    if (end_y) *end_y = t.y;
+    return mx;
+}
+
+void gfx_print_w(const char *str, int x, int y, int c, int char_w) {
+    p8txt_t t;
+    p8txt_init(&t, x, y, c, char_w, NULL, true);
+    p8txt_run(&t, str);
 }
 
 void gfx_print(const char *str, int x, int y, int c) {
     gfx_print_w(str, x, y, c, 4);
 }
 
+// Width of the first line (up to \n), in pixels
 int gfx_text_width(const char *str, int char_w) {
-    int w = 0;
-    while (*str) {
-        unsigned char ch = (unsigned char)*str;
-        if (ch >= 1 && ch <= 15 && ch != '\n') { str++; continue; }
-        if (ch == '\n') break;
-        // P8SCII command prefix: handle cursor movement for width calc
-        if (ch == 127) {
-            str++;
-            if (*str) {
-                unsigned char cmd = (unsigned char)*str;
-                str++;
-                switch (cmd) {
-                    case '-': w += char_w; break;
-                    case 'i': w = (w / (char_w * 4) + 1) * (char_w * 4); break;
-                    case '+': case 'k': case 'o': break;
-                    case '#': w += char_w * 2; break;
-                    case 'h': case 'j': case 'l': case 'm': w = 0; break;
-                    case 'x': if (*str) { w = (unsigned char)*str++; } break;
-                    case 'y': if (*str) str++; break;
-                    case 'c': case 'd': case 's': case 'w':
-                    case 'g': case 'n': case 'p': case 'q':
-                    case 'r': case 't': case 'u': case 'v':
-                        if (*str) str++;
-                        break;
-                    default: break;
-                }
-            }
-            continue;
-        }
-        // P8SCII special display chars (16-31)
-        if (ch >= 16 && ch <= 31) { str++; w += char_w; continue; }
-        if (ch >= 0xC0 && utf8_valid_seq(str)) {
-            uint32_t cp = decode_utf8(&str);
-            int p8 = (cp > 0) ? unicode_to_p8scii(cp) : -1;
-            if (p8 >= 128)
-                w += char_w * 2;
-            else
-                w += char_w;
-            continue;
-        }
-        if (ch >= 128) { str++; w += char_w * 2; continue; }
-        str++;
-        w += char_w;
+    // measure up to the first newline
+    const char *nl = strchr(str, '\n');
+    char tmp[256];
+    if (nl) {
+        size_t n = (size_t)(nl - str);
+        if (n >= sizeof(tmp)) n = sizeof(tmp) - 1;
+        memcpy(tmp, str, n);
+        tmp[n] = '\0';
+        str = tmp;
     }
-    return w;
+    p8txt_t t;
+    p8txt_init(&t, 0, 0, 7, char_w, NULL, false);
+    return p8txt_run(&t, str);
 }
 
 void gfx_flip(void) {
     // Scale the 4-bit indexed framebuffer onto the LCD (8-bit CLUT, 240x240).
     // The screen palette (pal(c0,c1,1)) is applied through the LCD's hardware CLUT.
-    held_lcd_present(fb4, gfx_disp_pal, palette);
+    held_lcd_present(fb4, gfx_disp_pal, palette, gfx_screen_mode ? *gfx_screen_mode : 0);
+}
+
+void gfx_set_screen_mode_ptr(const uint8_t *mode) {
+    gfx_screen_mode = mode;
 }
 
 void gfx_set_fb(uint8_t *buf) {

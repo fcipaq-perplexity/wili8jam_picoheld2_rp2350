@@ -488,13 +488,13 @@ static int l_atan2(lua_State *L) {
 }
 
 static int l_rnd(lua_State *L) {
-    lua_Number x = luaL_optnumber(L, 1, 1);
     if (lua_istable(L, 1)) {
         int n = (int)luaL_len(L, 1);
         if (n == 0) { lua_pushnil(L); return 1; }
         lua_rawgeti(L, 1, (rand() % n) + 1);
         return 1;
     }
+    lua_Number x = luaL_optnumber(L, 1, 1);
     lua_pushnumber(L, ((lua_Number)(rand() % 32768) / 32768.0) * x);
     return 1;
 }
@@ -893,6 +893,10 @@ static void register_p8_api(lua_State *L) {
     lua_register(L, "sub", l_sub);
     lua_register(L, "tostr", l_tostr);
     lua_register(L, "tonum", l_tonum);
+    lua_getglobal(L, "table");
+    lua_getfield(L, -1, "unpack"); lua_setglobal(L, "unpack");
+    lua_getfield(L, -1, "pack");   lua_setglobal(L, "pack");
+    lua_pop(L, 1);
     lua_register(L, "chr", l_chr);
     lua_register(L, "ord", l_ord);
     lua_register(L, "split", l_split);
