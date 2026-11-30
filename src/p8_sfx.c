@@ -243,6 +243,15 @@ typedef struct {
 #define NUM_CHANNELS 4
 static sfx_ch_t sfx_channels[NUM_CHANNELS];
 
+// Custom instruments (PICO-8): a note with the "custom" bit plays SFX
+// <waveform> (0-7) as its instrument. The instrument runs in its own voice
+// (own speed, loop and note effects), transposed so that its pitch 24 (C-2)
+// sounds at the outer note's pitch; volumes multiply. Outer effects (slide,
+// vibrato, drop, arpeggio, fades) act on top through the frequency ratio and
+// the outer volume.
+static sfx_ch_t inst_voice[NUM_CHANNELS];
+static float inv_inc_c2;                  // 1 / pitch_to_phase_inc[24]
+
 // ============================================================
 // Music Sequencer State
 // ============================================================
@@ -353,6 +362,59 @@ static void __not_in_flash_func(start_note)(sfx_ch_t *ch, const uint8_t *mem) {
     if (ch->cur_note.volume == 0 && ch->cur_note.effect == 0) {
         ch->cur_vol = 0.0f;
     }
+}
+
+static inline void apply_effect(sfx_ch_t *ch);
+
+// Start the current note of channel c and (re)trigger its instrument
+static void __not_in_flash_func(start_channel_note)(int c, const uint8_t *mem) {
+    sfx_ch_t *ch = &sfx_channels[c];
+    sfx_ch_t *iv = &inst_voice[c];
+    bool prev_custom = ch->cur_note.custom && ch->tick > 0;
+    uint8_t prev_inst = ch->cur_note.waveform;
+    start_note(ch, mem);
+    if (!ch->cur_note.custom) {
+        iv->sfx_num = -1;
+        return;
+    }
+    int inst = ch->cur_note.waveform;          // instrument = SFX 0-7
+    // slide onto a note with the same instrument: keep it running (legato)
+    if (prev_custom && prev_inst == inst && ch->cur_note.effect == 1 && iv->sfx_num == inst)
+        return;
+    iv->sfx_num = inst;
+    iv->note_idx = 0;
+    iv->note_end = sfx_length(mem, inst);
+    uint8_t spd = sfx_speed(mem, inst);
+    if (spd == 0) spd = 1;
+    iv->samples_per_note = spd * SAMPLES_PER_TICK;
+    iv->loop_start = sfx_loop_start(mem, inst);
+    iv->loop_end = sfx_loop_end(mem, inst);
+    iv->phase = 0;
+    iv->phase_inc = 0;
+    iv->target_vol = 0.0f;
+    iv->noise_lfsr = 0xACE1;
+    iv->noise_last_idx = 0;
+    iv->music_owned = false;
+    start_note(iv, mem);
+}
+
+// Advance a voice by one sample (tick, effects, note transitions).
+// Returns false when its SFX has ended.
+static inline bool __not_in_flash_func(voice_advance)(sfx_ch_t *v, const uint8_t *mem, int c, bool outer) {
+    v->tick++;
+    apply_effect(v);
+    if (v->tick >= v->samples_per_note) {
+        v->note_idx++;
+        if (v->loop_end > 0 && v->loop_start < v->loop_end && v->note_idx >= v->loop_end)
+            v->note_idx = v->loop_start;
+        if (v->note_idx >= v->note_end) {
+            v->sfx_num = -1;
+            return false;
+        }
+        if (outer) start_channel_note(c, mem);
+        else       start_note(v, mem);
+    }
+    return true;
 }
 
 // ============================================================
@@ -539,8 +601,10 @@ static void __not_in_flash_func(music_start_pattern)(int pat) {
         ch->phase = 0;
         ch->noise_lfsr = 0xACE1;
         ch->noise_last_idx = 0;
+        ch->tick = 0;
+        ch->cur_note.custom = 0;
 
-        start_note(ch, mem);
+        start_channel_note(c, mem);
     }
 }
 
@@ -548,47 +612,39 @@ static void __not_in_flash_func(music_start_pattern)(int pat) {
 // Per-Sample Channel Processing
 // ============================================================
 
-static inline int16_t __not_in_flash_func(channel_sample)(sfx_ch_t *ch) {
+static inline int16_t __not_in_flash_func(channel_sample)(int c) {
+    sfx_ch_t *ch = &sfx_channels[c];
     if (ch->sfx_num < 0) return 0;
 
     const uint8_t *mem = p8_mem_cached;
     if (!mem) return 0;
 
-    // Generate waveform sample
-    int16_t raw = wave_sample(ch->cur_note.waveform, ch->phase,
-                               &ch->noise_lfsr, &ch->noise_last_idx);
-
-    // Apply volume
-    int32_t sample = ((int32_t)raw * (int32_t)(ch->cur_vol * CHANNEL_GAIN)) >> 8;
-
-    // Advance phase
-    ch->phase += ch->phase_inc;
-
-    // Advance tick and apply effects
-    ch->tick++;
-    apply_effect(ch);
-
-    // Check for note transition
-    if (ch->tick >= ch->samples_per_note) {
-        ch->note_idx++;
-
-        // Handle SFX-internal loop (loop_start to loop_end)
-        if (ch->loop_end > 0 && ch->loop_start < ch->loop_end) {
-            if (ch->note_idx >= ch->loop_end) {
-                ch->note_idx = ch->loop_start;
-            }
+    int16_t raw = 0;
+    float vol = 0.0f;
+    if (ch->cur_note.custom) {
+        // custom instrument: the instrument voice sounds, the outer note only
+        // provides pitch (ratio to C-2) and volume
+        sfx_ch_t *iv = &inst_voice[c];
+        if (iv->sfx_num >= 0) {
+            raw = wave_sample(iv->cur_note.waveform & 7, iv->phase,
+                              &iv->noise_lfsr, &iv->noise_last_idx);
+            vol = iv->cur_vol * ch->cur_vol;
+            float ratio = (float)ch->phase_inc * inv_inc_c2;
+            iv->phase += (uint32_t)((float)iv->phase_inc * ratio);
+            voice_advance(iv, mem, c, false);
         }
-
-        if (ch->note_idx >= ch->note_end) {
-            // SFX finished (a music channel stays reserved until the pattern
-            // ends - the pattern timer in p8_sfx_mix_sample() advances music)
-            ch->sfx_num = -1;
-            return (int16_t)sample;
-        }
-
-        start_note(ch, mem);
+    } else {
+        raw = wave_sample(ch->cur_note.waveform, ch->phase,
+                          &ch->noise_lfsr, &ch->noise_last_idx);
+        vol = ch->cur_vol;
+        ch->phase += ch->phase_inc;
     }
 
+    int32_t sample = ((int32_t)raw * (int32_t)(vol * CHANNEL_GAIN)) >> 8;
+
+    // outer note timing / effects; a finished SFX frees the channel (a music
+    // channel stays reserved until the pattern ends)
+    voice_advance(ch, mem, c, true);
     return (int16_t)sample;
 }
 
@@ -598,6 +654,7 @@ static inline int16_t __not_in_flash_func(channel_sample)(sfx_ch_t *ch) {
 
 void p8_sfx_init(void) {
     build_pitch_table();
+    inv_inc_c2 = 1.0f / (float)pitch_to_phase_inc[24];
     build_wavetables();
 
     // Cache the memory pointer so ISR never calls flash-resident p8_get_memory()
@@ -665,8 +722,10 @@ void p8_sfx_play(int n, int channel, int offset, int length) {
     ch->phase = 0;
     ch->noise_lfsr = 0xACE1;
     ch->noise_last_idx = 0;
+    ch->tick = 0;
+    ch->cur_note.custom = 0;
 
-    start_note(ch, mem);
+    start_channel_note(channel, mem);
 }
 
 void p8_sfx_stop(int channel) {
@@ -738,7 +797,7 @@ int16_t __not_in_flash_func(p8_sfx_mix_sample)(void) {
 
     int32_t mix = 0;
     for (int c = 0; c < NUM_CHANNELS; c++) {
-        int32_t s = channel_sample(&sfx_channels[c]);
+        int32_t s = channel_sample(c);
         // Apply music fade to music-owned channels
         if (sfx_channels[c].music_owned && music.fade_samples_total > 0) {
             s = s * music.fade_samples_left / music.fade_samples_total;

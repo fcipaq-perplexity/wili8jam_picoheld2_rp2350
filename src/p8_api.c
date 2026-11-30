@@ -76,7 +76,6 @@ static bool p8_fill_transparent = false;
 static bool p8_gameloop_mode = false;
 
 // Time tracking
-static absolute_time_t p8_start_time;
 
 // CPU usage tracking: fraction of frame time used by game logic (0.0-1.0+)
 static float p8_cpu_usage = 0.0f;
@@ -440,6 +439,7 @@ static int p8_ovalfill(lua_State *L) {
 
 static int p8_flip(lua_State *L) {
     gfx_flip();
+    p8_frame_tick();
     if (!p8_gameloop_mode) {
         // REPL mode / carts without _update: flip handles timing
         sleep_ms(33);
@@ -1079,10 +1079,21 @@ static int p8_type(lua_State *L) {
 
 // --- System ---
 
+// time() / t(): like PICO-8 it counts frames, not wall-clock time - a 30 fps
+// frame adds 1/30 s, a 60 fps frame 1/60 s (kept in 1/60 s ticks, so e.g. 240
+// frames at 30 fps are exactly 8.0). Starts at 0 when a cart starts.
+static uint32_t p8_time_ticks = 0;
+
+void p8_frame_tick(void) {
+    p8_time_ticks += (p8_target_fps >= 60) ? 1 : 2;
+}
+
+void p8_reset_time(void) {
+    p8_time_ticks = 0;
+}
+
 static int p8_time(lua_State *L) {
-    (void)L;
-    int64_t us = absolute_time_diff_us(p8_start_time, get_absolute_time());
-    lua_pushnumber(L, l_p8q((lua_Number)(us / 1000000.0)));
+    lua_pushnumber(L, l_p8q((lua_Number)p8_time_ticks / 60.0));
     return 1;
 }
 
@@ -1865,7 +1876,6 @@ void p8_init(tlsf_t tlsf) {
     p8_fill_pattern = 0;
     p8_fill_transparent = false;
 
-    p8_start_time = get_absolute_time();
     p8_rng_state = 0x12345678;
     p8_cartdata_open = false;
 }

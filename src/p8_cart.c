@@ -492,6 +492,8 @@ static void cart_gameloop_inner(lua_State *L) {
             p8_set_cpu_usage((float)game_elapsed / (float)frame_us);
         }
 
+        p8_frame_tick();   // time() advances per frame
+
         // Frame timing — sleep for remaining time (includes flip cost)
         int64_t total_elapsed = absolute_time_diff_us(frame_start, get_absolute_time());
         int64_t remaining = (int64_t)frame_us - total_elapsed;
@@ -681,6 +683,8 @@ int p8_cart_run(lua_State *L, const char *path) {
 
     // Clear all user-defined globals from any previously loaded cart
     p8_cleanup_globals(L);
+    p8_reset_time();
+    p8_set_target_fps(30);
     p8_hide_nonp8_globals(L);
     p8_reset_draw_state();
 

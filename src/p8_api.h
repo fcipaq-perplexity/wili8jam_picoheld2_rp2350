@@ -28,6 +28,11 @@ void p8_set_cpu_usage(float usage);
 // Set target FPS (30 or 60) for stat(7)/stat(8).
 void p8_set_target_fps(int fps);
 
+// time(): frame counter (see p8_api.c); p8_frame_tick() once per frame,
+// p8_reset_time() when a cart starts.
+void p8_frame_tick(void);
+void p8_reset_time(void);
+
 // Reset PICO-8 draw state (palette, camera, clip, cursor, color, fill pattern).
 void p8_reset_draw_state(void);
 
