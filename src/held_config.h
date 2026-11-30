@@ -124,6 +124,12 @@
 #define HELD_LCD_NUM_FB         1
 #endif
 
+// Audio output low-pass (2nd-order Butterworth) for the small speaker, in Hz.
+// 0 = off. Runtime: audio.lowpass(hz) in the REPL.
+#ifndef HELD_AUDIO_LOWPASS_HZ
+#define HELD_AUDIO_LOWPASS_HZ 3000
+#endif
+
 // Bus fabric priority (who wins when CPU and DMA hit the same SRAM bank /
 // peripheral in the same cycle):
 //   0 = equal (hardware default), 1 = DMA high (default), 2 = CPUs high

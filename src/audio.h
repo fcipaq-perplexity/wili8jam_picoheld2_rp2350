@@ -48,6 +48,10 @@ uint32_t audio_record_pos(void);
 void audio_record_stop(void);
 uint32_t audio_sample_rate(void);
 
+// Output low-pass cutoff in Hz (0 = off); default HELD_AUDIO_LOWPASS_HZ
+void audio_lowpass(int hz);
+int  audio_get_lowpass(void);
+
 // Lua library opener
 int luaopen_audio(lua_State *L);
 

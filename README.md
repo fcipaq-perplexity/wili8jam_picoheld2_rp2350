@@ -47,6 +47,7 @@ The hardware drivers in `picoengine/` are the Pico Engine library (LCD, buttons,
 | SELECT + L | toggle screen scaling: crop (2x) / fit (1.875x) |
 | SELECT + UP / DOWN | volume |
 | SELECT + LEFT / RIGHT | backlight |
+| `audio.lowpass(hz)` (REPL) | audio low-pass cutoff, 0 = off (default 3000, `HELD_AUDIO_LOWPASS_HZ`) |
 | SELECT + X | sampling profiler on/off (output on USB serial in the game loop) |
 | hold R (2 s) | power off |
 | SELECT while powering on | USB bootloader (hard-wired to BOOTSEL) |

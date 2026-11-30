@@ -9,7 +9,9 @@
 #include "pico/time.h"
 #include "lauxlib.h"
 #include "audio_i2s.pio.h"
+#include "held_config.h"
 #include <string.h>
+#include <stdio.h>
 #include <math.h>
 
 // --- Pin assignments (Pico Held 2, see boards/picoheld_2.h) ---
@@ -46,6 +48,51 @@ static synth_channel_t channels[AUDIO_NUM_CHANNELS];
 static int32_t audio_buf[2][BUFFER_SAMPLES];  // stereo pairs packed as int32
 static volatile int cur_buf;  // which buffer DMA is reading from
 static int dma_ch_a, dma_ch_b;
+
+// --- Output low-pass (2nd-order Butterworth biquad, direct form I) ---
+// Tames the harsh square/saw/noise harmonics on the small speaker.
+// Coefficients are computed outside the ISR; lp_on = 0 bypasses the filter.
+typedef struct { float b0, b1, b2, a1, a2; } biquad_t;
+static volatile biquad_t lp_coef;
+static volatile bool lp_on = false;
+static volatile int lp_hz = 0;
+static float lp_x1, lp_x2, lp_y1, lp_y2;
+
+void audio_lowpass(int hz) {
+    if (hz <= 0 || hz >= SAMPLE_RATE / 2 - 100) {   // off
+        lp_on = false;
+        lp_hz = 0;
+        return;
+    }
+    // RBJ cookbook low-pass, Q = 1/sqrt(2) (Butterworth)
+    float w0 = 2.0f * 3.14159265f * (float)hz / (float)SAMPLE_RATE;
+    float cw = cosf(w0), alpha = sinf(w0) / (2.0f * 0.70710678f);
+    float a0 = 1.0f + alpha;
+    biquad_t c;
+    c.b0 = (1.0f - cw) * 0.5f / a0;
+    c.b1 = (1.0f - cw) / a0;
+    c.b2 = c.b0;
+    c.a1 = -2.0f * cw / a0;
+    c.a2 = (1.0f - alpha) / a0;
+    uint32_t irq = save_and_disable_interrupts();
+    lp_coef = c;
+    lp_on = true;
+    lp_hz = hz;
+    restore_interrupts(irq);
+}
+
+int audio_get_lowpass(void) {
+    return lp_hz;
+}
+
+static inline int32_t __not_in_flash_func(lowpass)(int32_t x) {
+    float xf = (float)x;
+    float y = lp_coef.b0 * xf + lp_coef.b1 * lp_x1 + lp_coef.b2 * lp_x2
+            - lp_coef.a1 * lp_y1 - lp_coef.a2 * lp_y2;
+    lp_x2 = lp_x1; lp_x1 = xf;
+    lp_y2 = lp_y1; lp_y1 = y;
+    return (int32_t)y;
+}
 
 // Diagnostics (see audio_get_stats / audio_record_*)
 static volatile uint32_t stat_irqs, stat_underruns, stat_isr_max_us;
@@ -130,6 +177,8 @@ static void __not_in_flash_func(fill_audio_buffer)(int32_t *buf, int count) {
         }
         // PICO-8 SFX engine channels
         mix += p8_sfx_mix_sample();
+        // Low-pass for the small speaker
+        if (lp_on) mix = lowpass(mix);
         // Master volume (software, 0..256)
         mix = (mix * (int32_t)master_vol) >> 8;
         // Clip to int16
@@ -289,6 +338,7 @@ bool audio_init(void) {
     }
 
     amp_init();
+    audio_lowpass(HELD_AUDIO_LOWPASS_HZ);
     i2s_init();
     gpio_put(I2S_SND_EN_PIN, 1);  // unmute amplifier
     return true;
@@ -349,7 +399,16 @@ static int l_audio_volume(lua_State *L) {
     return 0;
 }
 
+// audio.lowpass([hz]): set the output low-pass cutoff (0 = off); returns it
+static int l_audio_lowpass(lua_State *L) {
+    if (!lua_isnoneornil(L, 1)) audio_lowpass((int)luaL_checkinteger(L, 1));
+    printf("audio lowpass: %d Hz%s\n", audio_get_lowpass(), audio_get_lowpass() ? "" : " (off)");
+    lua_pushinteger(L, audio_get_lowpass());
+    return 1;
+}
+
 static const luaL_Reg audiolib[] = {
+    {"lowpass", l_audio_lowpass},
     {"tone",   l_audio_tone},
     {"stop",   l_audio_stop},
     {"volume", l_audio_volume},
