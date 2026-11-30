@@ -146,8 +146,9 @@ static void parse_map(const char *data, size_t len) {
 // Parse __sfx__ section: 64 sound effects, each line = 168 hex chars.
 // .p8 text format: EE SS LL NN + 32 notes × 5 hex chars (PPWVE)
 // Memory format at 0x3200 (68 bytes per SFX):
-//   bytes 0-63: 32 notes as 16-bit LE words
-//     bit 0: custom, bits 1-6: pitch, bits 7-9: waveform, bits 10-12: vol, bits 13-15: effect
+//   bytes 0-63: 32 notes as 16-bit LE words (PICO-8 memory layout)
+//     bits 0-5: pitch, bits 6-8: waveform, bits 9-11: volume,
+//     bits 12-14: effect, bit 15: custom (SFX instrument)
 //   byte 64: editor mode, byte 65: speed, byte 66: loop start, byte 67: loop end
 static void parse_sfx(const char *data, size_t len) {
     uint8_t *mem = p8_get_memory();
@@ -197,13 +198,13 @@ static void parse_sfx(const char *data, size_t len) {
             int volume   = v_nib & 7;
             int effect   = e_nib & 7;
 
-            // Pack into 16-bit LE word
+            // Pack into 16-bit LE word (PICO-8 layout)
             uint16_t word = (uint16_t)(
-                (custom << 0) |
-                (pitch << 1) |
-                (waveform << 7) |
-                (volume << 10) |
-                (effect << 13)
+                (pitch << 0) |
+                (waveform << 6) |
+                (volume << 9) |
+                (effect << 12) |
+                (custom << 15)
             );
             mem[addr + n * 2]     = (uint8_t)(word & 0xFF);
             mem[addr + n * 2 + 1] = (uint8_t)(word >> 8);
@@ -900,11 +901,11 @@ static size_t serialize_sfx(char *out, const uint8_t *mem) {
         // 32 notes: decode 16-bit LE → 5 hex chars PPWVE
         for (int n = 0; n < 32; n++) {
             uint16_t word = (uint16_t)(mem[addr + n * 2] | (mem[addr + n * 2 + 1] << 8));
-            int pitch    = (word >> 1) & 0x3F;
-            int custom   = word & 1;
-            int waveform = (word >> 7) & 7;
-            int volume   = (word >> 10) & 7;
-            int effect   = (word >> 13) & 7;
+            int pitch    = word & 0x3F;          // PICO-8 layout
+            int waveform = (word >> 6) & 7;
+            int volume   = (word >> 9) & 7;
+            int effect   = (word >> 12) & 7;
+            int custom   = (word >> 15) & 1;
             *p++ = hex_chars[(pitch >> 4) & 0xF];
             *p++ = hex_chars[pitch & 0xF];
             *p++ = hex_chars[(custom << 3) | waveform];

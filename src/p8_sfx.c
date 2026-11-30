@@ -40,12 +40,13 @@ static uint8_t *p8_mem_cached;
 // PICO-8 Note Decoding (from virtual memory)
 // ============================================================
 
-// In memory, each note is a 16-bit LE word:
-//   bit 0:     custom flag
-//   bits 1-6:  pitch (0-63)
-//   bits 7-9:  waveform (0-7)
-//   bits 10-12: volume (0-7)
-//   bits 13-15: effect (0-7)
+// In memory, each note is a 16-bit LE word (PICO-8 memory layout, as stored
+// in .p8.png carts and seen by peek/poke):
+//   bits 0-5:   pitch (0-63)
+//   bits 6-8:   waveform (0-7)
+//   bits 9-11:  volume (0-7)
+//   bits 12-14: effect (0-7)
+//   bit 15:     custom (SFX instrument)
 
 typedef struct {
     uint8_t pitch;      // 0-63
@@ -59,11 +60,11 @@ static __always_inline p8_note_t decode_note(const uint8_t *mem, int sfx, int no
     int addr = P8_SFX_BASE + sfx * P8_SFX_SIZE + note * 2;
     uint16_t w = (uint16_t)mem[addr] | ((uint16_t)mem[addr + 1] << 8);
     p8_note_t n;
-    n.custom   = (w >> 0) & 1;
-    n.pitch    = (w >> 1) & 0x3F;
-    n.waveform = (w >> 7) & 7;
-    n.volume   = (w >> 10) & 7;
-    n.effect   = (w >> 13) & 7;
+    n.pitch    = w & 0x3F;
+    n.waveform = (w >> 6) & 7;
+    n.volume   = (w >> 9) & 7;
+    n.effect   = (w >> 12) & 7;
+    n.custom   = (w >> 15) & 1;
     return n;
 }
 
