@@ -217,7 +217,7 @@ int main(void) {
 
     test("binary-literal-frac",
          "x = 0b1010.1",
-         "x = 10.5\n");
+         "x = 0xa.8000\n");
 
     /* 0b inside string — should NOT convert */
     test("binary-in-string",

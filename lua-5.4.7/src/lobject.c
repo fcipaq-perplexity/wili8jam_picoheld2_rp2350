@@ -266,6 +266,9 @@ static const char *l_str2d (const char *s, lua_Number *result) {
     if (endptr != NULL)
       endptr = s + (endptr - buff);  /* make relative to 's' */
   }
+  if (mode == 'x' && endptr != NULL &&
+      (*result >= 32768.0 || *result < -32768.0))  /* wili8jam: 0xffff.8 == -0.5 */
+    *result -= 65536.0 * l_mathop(floor)((*result + 32768.0) / 65536.0);
   *result = l_p8qr(*result);  /* wili8jam: PICO-8 16.16 literal (luaconf.h) */
   return endptr;
 }
@@ -287,6 +290,10 @@ static const char *l_str2int (const char *s, lua_Integer *result) {
       a = a * 16 + luaO_hexavalue(*s);
       empty = 0;
     }
+    /* wili8jam: PICO-8 hex literals are 16.16 values, the integer part
+       wraps to 16 bits signed: 0xffff == -1, 0x8000 == -32768 */
+    a &= 0xffffu;
+    if (a >= 0x8000u) a -= 0x10000u;
   }
   else {  /* decimal */
     for (; lisdigit(cast_uchar(*s)); s++) {

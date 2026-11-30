@@ -29,6 +29,16 @@
 #define M_PI 3.14159265358979323846
 #endif
 
+// PICO-8 API functions treat a missing / nil argument as 0 (sin(nil) == 0,
+// band(x) == band(x, 0), ...) instead of raising "number expected".
+static lua_Number p8_checknumber(lua_State *L, int arg) {
+    int isnum;
+    lua_Number n = lua_tonumberx(L, arg, &isnum);
+    if (isnum) return n;
+    if (lua_isnoneornil(L, arg)) return 0;
+    return luaL_checknumber(L, arg);   // raises the usual type error
+}
+
 // ============================================================
 // PICO-8 Virtual Memory (32KB)
 // ============================================================
@@ -169,17 +179,17 @@ static int p8_cls(lua_State *L) {
 }
 
 static int p8_pset(lua_State *L) {
-    int x = (int)luaL_checknumber(L, 1);
-    int y = (int)luaL_checknumber(L, 2);
-    int c = lua_isnoneornil(L, 3) ? p8_draw_color : (int)luaL_checknumber(L, 3);
+    int x = (int)p8_checknumber(L, 1);
+    int y = (int)p8_checknumber(L, 2);
+    int c = lua_isnoneornil(L, 3) ? p8_draw_color : (int)p8_checknumber(L, 3);
     p8_pixel(x, y, c);
     if (!lua_isnoneornil(L, 3)) p8_draw_color = c & 0xF;
     return 0;
 }
 
 static int p8_pget(lua_State *L) {
-    int x = (int)luaL_checknumber(L, 1) - p8_camera_x;
-    int y = (int)luaL_checknumber(L, 2) - p8_camera_y;
+    int x = (int)p8_checknumber(L, 1) - p8_camera_x;
+    int y = (int)p8_checknumber(L, 2) - p8_camera_y;
     lua_pushinteger(L, gfx_pget(x, y));
     return 1;
 }
@@ -191,15 +201,15 @@ static int p8_print(lua_State *L) {
 
     int x, y, c;
     if (lua_gettop(L) >= 3) {
-        x = (int)luaL_checknumber(L, 2);
-        y = (int)luaL_checknumber(L, 3);
+        x = (int)p8_checknumber(L, 2);
+        y = (int)p8_checknumber(L, 3);
         // PICO-8 counts arguments: an explicit nil colour is 0 (black),
         // only a missing one means "current colour" (print_outline-style code)
         c = lua_isnone(L, 4) ? p8_draw_color : (int)lua_tonumber(L, 4);
     } else {
         x = p8_cursor_x;
         y = p8_cursor_y;
-        c = lua_isnoneornil(L, 2) ? p8_draw_color : (int)luaL_checknumber(L, 2);
+        c = lua_isnoneornil(L, 2) ? p8_draw_color : (int)p8_checknumber(L, 2);
     }
 
     if (!lua_isnoneornil(L, 4) || (lua_gettop(L) < 3 && !lua_isnoneornil(L, 2)))
@@ -228,7 +238,7 @@ static int p8_cursor(lua_State *L) {
     p8_cursor_x = (int)luaL_optnumber(L, 1, 0);
     p8_cursor_y = (int)luaL_optnumber(L, 2, 0);
     if (!lua_isnoneornil(L, 3))
-        p8_draw_color = (int)luaL_checknumber(L, 3) & 0xF;
+        p8_draw_color = (int)p8_checknumber(L, 3) & 0xF;
     return 0;
 }
 
@@ -252,10 +262,10 @@ static int p8_clip(lua_State *L) {
         p8_clip_w = 128;
         p8_clip_h = 128;
     } else {
-        int x = (int)luaL_checknumber(L, 1);
-        int y = (int)luaL_checknumber(L, 2);
-        int w = (int)luaL_checknumber(L, 3);
-        int h = (int)luaL_checknumber(L, 4);
+        int x = (int)p8_checknumber(L, 1);
+        int y = (int)p8_checknumber(L, 2);
+        int w = (int)p8_checknumber(L, 3);
+        int h = (int)p8_checknumber(L, 4);
         int clip_prev = lua_toboolean(L, 5);
         if (clip_prev) {
             // Intersect with current clip
@@ -278,11 +288,11 @@ static int p8_clip(lua_State *L) {
 }
 
 static int p8_line(lua_State *L) {
-    int x0 = (int)luaL_checknumber(L, 1);
-    int y0 = (int)luaL_checknumber(L, 2);
-    int x1 = (int)luaL_checknumber(L, 3);
-    int y1 = (int)luaL_checknumber(L, 4);
-    int c = lua_isnoneornil(L, 5) ? p8_draw_color : (int)luaL_checknumber(L, 5);
+    int x0 = (int)p8_checknumber(L, 1);
+    int y0 = (int)p8_checknumber(L, 2);
+    int x1 = (int)p8_checknumber(L, 3);
+    int y1 = (int)p8_checknumber(L, 4);
+    int c = lua_isnoneornil(L, 5) ? p8_draw_color : (int)p8_checknumber(L, 5);
     if (!lua_isnoneornil(L, 5)) p8_draw_color = c & 0xF;
 
     // Bresenham with camera/clip
@@ -303,11 +313,11 @@ static int p8_line(lua_State *L) {
 }
 
 static int p8_rect(lua_State *L) {
-    int x0 = (int)luaL_checknumber(L, 1);
-    int y0 = (int)luaL_checknumber(L, 2);
-    int x1 = (int)luaL_checknumber(L, 3);
-    int y1 = (int)luaL_checknumber(L, 4);
-    int c = lua_isnoneornil(L, 5) ? p8_draw_color : (int)luaL_checknumber(L, 5);
+    int x0 = (int)p8_checknumber(L, 1);
+    int y0 = (int)p8_checknumber(L, 2);
+    int x1 = (int)p8_checknumber(L, 3);
+    int y1 = (int)p8_checknumber(L, 4);
+    int c = lua_isnoneornil(L, 5) ? p8_draw_color : (int)p8_checknumber(L, 5);
     if (!lua_isnoneornil(L, 5)) p8_draw_color = c & 0xF;
     // Top and bottom
     p8_hline(x0, x1, y0, c);
@@ -321,11 +331,11 @@ static int p8_rect(lua_State *L) {
 }
 
 static int p8_rectfill(lua_State *L) {
-    int x0 = (int)luaL_checknumber(L, 1);
-    int y0 = (int)luaL_checknumber(L, 2);
-    int x1 = (int)luaL_checknumber(L, 3);
-    int y1 = (int)luaL_checknumber(L, 4);
-    int c = lua_isnoneornil(L, 5) ? p8_draw_color : (int)luaL_checknumber(L, 5);
+    int x0 = (int)p8_checknumber(L, 1);
+    int y0 = (int)p8_checknumber(L, 2);
+    int x1 = (int)p8_checknumber(L, 3);
+    int y1 = (int)p8_checknumber(L, 4);
+    int c = lua_isnoneornil(L, 5) ? p8_draw_color : (int)p8_checknumber(L, 5);
     if (!lua_isnoneornil(L, 5)) p8_draw_color = c & 0xF;
     if (y0 > y1) { int t = y0; y0 = y1; y1 = t; }
     for (int y = y0; y <= y1; y++)
@@ -334,10 +344,10 @@ static int p8_rectfill(lua_State *L) {
 }
 
 static int p8_circ(lua_State *L) {
-    int cx = (int)luaL_checknumber(L, 1);
-    int cy = (int)luaL_checknumber(L, 2);
+    int cx = (int)p8_checknumber(L, 1);
+    int cy = (int)p8_checknumber(L, 2);
     int r = (int)luaL_optnumber(L, 3, 4);
-    int c = lua_isnoneornil(L, 4) ? p8_draw_color : (int)luaL_checknumber(L, 4);
+    int c = lua_isnoneornil(L, 4) ? p8_draw_color : (int)p8_checknumber(L, 4);
     if (!lua_isnoneornil(L, 4)) p8_draw_color = c & 0xF;
     if (r < 0) return 0;
     int x = r, y = 0, d = 1 - r;
@@ -354,10 +364,10 @@ static int p8_circ(lua_State *L) {
 }
 
 static int p8_circfill(lua_State *L) {
-    int cx = (int)luaL_checknumber(L, 1);
-    int cy = (int)luaL_checknumber(L, 2);
+    int cx = (int)p8_checknumber(L, 1);
+    int cy = (int)p8_checknumber(L, 2);
     int r = (int)luaL_optnumber(L, 3, 4);
-    int c = lua_isnoneornil(L, 4) ? p8_draw_color : (int)luaL_checknumber(L, 4);
+    int c = lua_isnoneornil(L, 4) ? p8_draw_color : (int)p8_checknumber(L, 4);
     if (!lua_isnoneornil(L, 4)) p8_draw_color = c & 0xF;
     if (r < 0) return 0;
     int x = r, y = 0, d = 1 - r;
@@ -374,11 +384,11 @@ static int p8_circfill(lua_State *L) {
 }
 
 static int p8_oval(lua_State *L) {
-    int x0 = (int)luaL_checknumber(L, 1);
-    int y0 = (int)luaL_checknumber(L, 2);
-    int x1 = (int)luaL_checknumber(L, 3);
-    int y1 = (int)luaL_checknumber(L, 4);
-    int c = lua_isnoneornil(L, 5) ? p8_draw_color : (int)luaL_checknumber(L, 5);
+    int x0 = (int)p8_checknumber(L, 1);
+    int y0 = (int)p8_checknumber(L, 2);
+    int x1 = (int)p8_checknumber(L, 3);
+    int y1 = (int)p8_checknumber(L, 4);
+    int c = lua_isnoneornil(L, 5) ? p8_draw_color : (int)p8_checknumber(L, 5);
     if (!lua_isnoneornil(L, 5)) p8_draw_color = c & 0xF;
     // Midpoint ellipse algorithm
     float cx = (x0 + x1) / 2.0f, cy = (y0 + y1) / 2.0f;
@@ -415,11 +425,11 @@ static int p8_oval(lua_State *L) {
 }
 
 static int p8_ovalfill(lua_State *L) {
-    int x0 = (int)luaL_checknumber(L, 1);
-    int y0 = (int)luaL_checknumber(L, 2);
-    int x1 = (int)luaL_checknumber(L, 3);
-    int y1 = (int)luaL_checknumber(L, 4);
-    int c = lua_isnoneornil(L, 5) ? p8_draw_color : (int)luaL_checknumber(L, 5);
+    int x0 = (int)p8_checknumber(L, 1);
+    int y0 = (int)p8_checknumber(L, 2);
+    int x1 = (int)p8_checknumber(L, 3);
+    int y1 = (int)p8_checknumber(L, 4);
+    int c = lua_isnoneornil(L, 5) ? p8_draw_color : (int)p8_checknumber(L, 5);
     if (!lua_isnoneornil(L, 5)) p8_draw_color = c & 0xF;
     float cxf = (x0 + x1) / 2.0f, cyf = (y0 + y1) / 2.0f;
     float rx = (x1 - x0) / 2.0f, ry = (y1 - y0) / 2.0f;
@@ -471,7 +481,7 @@ void p8_register_print(lua_State *L) {
 // --- Sprite drawing ---
 
 static int p8_spr(lua_State *L) {
-    int n = (int)luaL_checknumber(L, 1);
+    int n = (int)p8_checknumber(L, 1);
     int dx = (int)luaL_optnumber(L, 2, 0);
     int dy = (int)luaL_optnumber(L, 3, 0);
     float w = (float)luaL_optnumber(L, 4, 1);
@@ -525,12 +535,12 @@ static int p8_spr(lua_State *L) {
 }
 
 static int p8_sspr(lua_State *L) {
-    int sx = (int)luaL_checknumber(L, 1);
-    int sy = (int)luaL_checknumber(L, 2);
-    int sw = (int)luaL_checknumber(L, 3);
-    int sh = (int)luaL_checknumber(L, 4);
-    int dx = (int)luaL_checknumber(L, 5);
-    int dy = (int)luaL_checknumber(L, 6);
+    int sx = (int)p8_checknumber(L, 1);
+    int sy = (int)p8_checknumber(L, 2);
+    int sw = (int)p8_checknumber(L, 3);
+    int sh = (int)p8_checknumber(L, 4);
+    int dx = (int)p8_checknumber(L, 5);
+    int dy = (int)p8_checknumber(L, 6);
     int dw = (int)luaL_optnumber(L, 7, sw);
     int dh = (int)luaL_optnumber(L, 8, sh);
     int flip_x = lua_toboolean(L, 9);
@@ -554,8 +564,8 @@ static int p8_sspr(lua_State *L) {
 // --- Map ---
 
 static int p8_mget(lua_State *L) {
-    int cx = (int)luaL_checknumber(L, 1);
-    int cy = (int)luaL_checknumber(L, 2);
+    int cx = (int)p8_checknumber(L, 1);
+    int cy = (int)p8_checknumber(L, 2);
     if (cx < 0 || cx >= 128 || cy < 0 || cy >= 64) {
         lua_pushinteger(L, 0);
         return 1;
@@ -570,9 +580,9 @@ static int p8_mget(lua_State *L) {
 }
 
 static int p8_mset(lua_State *L) {
-    int cx = (int)luaL_checknumber(L, 1);
-    int cy = (int)luaL_checknumber(L, 2);
-    int v = (int)luaL_checknumber(L, 3);
+    int cx = (int)p8_checknumber(L, 1);
+    int cy = (int)p8_checknumber(L, 2);
+    int v = (int)p8_checknumber(L, 3);
     if (cx < 0 || cx >= 128 || cy < 0 || cy >= 64) return 0;
     int addr;
     if (cy < 32)
@@ -640,7 +650,7 @@ static int p8_btn(lua_State *L) {
         lua_pushinteger(L, mask);
         return 1;
     }
-    int i = (int)luaL_checknumber(L, 1);
+    int i = (int)p8_checknumber(L, 1);
     int p = (int)luaL_optnumber(L, 2, 0);
     lua_pushboolean(L, input_btn(i, p));
     return 1;
@@ -654,7 +664,7 @@ static int p8_btnp(lua_State *L) {
         lua_pushinteger(L, mask);
         return 1;
     }
-    int i = (int)luaL_checknumber(L, 1);
+    int i = (int)p8_checknumber(L, 1);
     int p = (int)luaL_optnumber(L, 2, 0);
     lua_pushboolean(L, input_btnp(i, p));
     return 1;
@@ -663,39 +673,39 @@ static int p8_btnp(lua_State *L) {
 // --- Math (PICO-8 conventions) ---
 
 static int p8_flr(lua_State *L) {
-    lua_pushnumber(L, floorf((float)luaL_checknumber(L, 1)));
+    lua_pushnumber(L, floorf((float)p8_checknumber(L, 1)));
     return 1;
 }
 
 static int p8_ceil(lua_State *L) {
-    lua_pushnumber(L, ceilf((float)luaL_checknumber(L, 1)));
+    lua_pushnumber(L, ceilf((float)p8_checknumber(L, 1)));
     return 1;
 }
 
 static int p8_abs(lua_State *L) {
-    lua_Number x = luaL_checknumber(L, 1);
+    lua_Number x = p8_checknumber(L, 1);
     lua_pushnumber(L, x < 0 ? -x : x);
     return 1;
 }
 
 static int p8_max(lua_State *L) {
-    lua_Number a = luaL_checknumber(L, 1);
+    lua_Number a = p8_checknumber(L, 1);
     lua_Number b = luaL_optnumber(L, 2, 0);
     lua_pushnumber(L, a > b ? a : b);
     return 1;
 }
 
 static int p8_min(lua_State *L) {
-    lua_Number a = luaL_checknumber(L, 1);
+    lua_Number a = p8_checknumber(L, 1);
     lua_Number b = luaL_optnumber(L, 2, 0);
     lua_pushnumber(L, a < b ? a : b);
     return 1;
 }
 
 static int p8_mid(lua_State *L) {
-    lua_Number x = luaL_checknumber(L, 1);
-    lua_Number y = luaL_checknumber(L, 2);
-    lua_Number z = luaL_checknumber(L, 3);
+    lua_Number x = p8_checknumber(L, 1);
+    lua_Number y = p8_checknumber(L, 2);
+    lua_Number z = p8_checknumber(L, 3);
     lua_Number result;
     if (x > y) { lua_Number t = x; x = y; y = t; }
     // now x <= y
@@ -708,22 +718,22 @@ static int p8_mid(lua_State *L) {
 
 // PICO-8 sin: sin(0.25) = -1, uses 0-1 turns
 static int p8_sin(lua_State *L) {
-    float x = (float)luaL_checknumber(L, 1);
+    float x = (float)p8_checknumber(L, 1);
     lua_pushnumber(L, l_p8qr(-sinf(x * 2.0f * (float)M_PI)));
     return 1;
 }
 
 // PICO-8 cos: cos(0) = 1, uses 0-1 turns
 static int p8_cos(lua_State *L) {
-    float x = (float)luaL_checknumber(L, 1);
+    float x = (float)p8_checknumber(L, 1);
     lua_pushnumber(L, l_p8qr(cosf(x * 2.0f * (float)M_PI)));
     return 1;
 }
 
 // PICO-8 atan2: returns 0-1 turns
 static int p8_atan2(lua_State *L) {
-    float dx = (float)luaL_checknumber(L, 1);
-    float dy = (float)luaL_checknumber(L, 2);
+    float dx = (float)p8_checknumber(L, 1);
+    float dy = (float)p8_checknumber(L, 2);
     // PICO-8 atan2 takes (dx,dy) and returns 0-1
     // PICO-8 convention: atan2(1,0)=0.25, atan2(0,-1)=0.25 (up)
     // Standard atan2(y,x) but PICO-8 inverts y
@@ -734,12 +744,12 @@ static int p8_atan2(lua_State *L) {
 }
 
 static int p8_sqrt(lua_State *L) {
-    lua_pushnumber(L, l_p8q(sqrtf((float)luaL_checknumber(L, 1))));
+    lua_pushnumber(L, l_p8q(sqrtf((float)p8_checknumber(L, 1))));
     return 1;
 }
 
 static int p8_sgn(lua_State *L) {
-    lua_Number x = luaL_checknumber(L, 1);
+    lua_Number x = p8_checknumber(L, 1);
     lua_pushnumber(L, x < 0 ? -1 : 1); // sgn(0) = 1 in PICO-8
     return 1;
 }
@@ -762,14 +772,14 @@ static int p8_rnd(lua_State *L) {
         lua_rawgeti(L, 1, idx);
         return 1;
     }
-    float x = lua_isnoneornil(L, 1) ? 1.0f : (float)luaL_checknumber(L, 1);
+    float x = lua_isnoneornil(L, 1) ? 1.0f : (float)p8_checknumber(L, 1);
     float r = (float)(p8_rng_next() & 0xFFFF) / 65536.0;
     lua_pushnumber(L, l_p8q((double)r * x));
     return 1;
 }
 
 static int p8_srand(lua_State *L) {
-    uint32_t s = (uint32_t)luaL_checknumber(L, 1);
+    uint32_t s = (uint32_t)p8_checknumber(L, 1);
     if (s == 0) s = 1;
     p8_rng_state = s;
     return 0;
@@ -786,7 +796,7 @@ static int p8_add(lua_State *L) {
         lua_pushvalue(L, 2);
         lua_rawseti(L, 1, n + 1);
     } else {
-        int i = (int)luaL_checkinteger(L, 3);
+        int i = (int)p8_checknumber(L, 3);
         // Shift elements up
         for (int j = n; j >= i; j--) {
             lua_rawgeti(L, 1, j);
@@ -937,7 +947,7 @@ static int p8_foreach(lua_State *L) {
 static int p8_sub(lua_State *L) {
     size_t len;
     const char *s = luaL_checklstring(L, 1, &len);
-    int i = (int)luaL_checkinteger(L, 2);
+    int i = (int)p8_checknumber(L, 2);
     int j = (int)luaL_optinteger(L, 3, -1);
     // Convert PICO-8 1-based indices, negative wraps
     if (i < 0) i = (int)len + i + 1;
@@ -950,7 +960,7 @@ static int p8_sub(lua_State *L) {
 }
 
 static int p8_chr(lua_State *L) {
-    int n = (int)luaL_checkinteger(L, 1);
+    int n = (int)p8_checknumber(L, 1);
     char c = (char)(n & 0xFF);
     lua_pushlstring(L, &c, 1);
     return 1;
@@ -1156,7 +1166,7 @@ static int p8_time(lua_State *L) {
 }
 
 static int p8_stat(lua_State *L) {
-    int n = (int)luaL_checkinteger(L, 1);
+    int n = (int)p8_checknumber(L, 1);
     switch (n) {
     case 0: // Memory usage (KB)
         lua_pushnumber(L, (lua_Number)(lua_gc(L, LUA_GCCOUNT, 0)));
@@ -1238,7 +1248,7 @@ static int p8_stop(lua_State *L) {
 // sfx(n, [channel], [offset], [length])
 // n=-1: stop all, n=-2: stop music channels
 static int p8_sfx(lua_State *L) {
-    int n = (int)luaL_checknumber(L, 1);
+    int n = (int)p8_checknumber(L, 1);
     if (n < 0) {
         p8_sfx_stop(n);
         return 0;
@@ -1253,7 +1263,7 @@ static int p8_sfx(lua_State *L) {
 // music(n, [fade_len], [channel_mask])
 // n=-1: stop music
 static int p8_music(lua_State *L) {
-    int n = (int)luaL_checknumber(L, 1);
+    int n = (int)p8_checknumber(L, 1);
     int fade_len = (int)luaL_optnumber(L, 2, 0);
     int channel_mask = (int)luaL_optnumber(L, 3, 0xF);
     if (n < 0) {
@@ -1267,7 +1277,7 @@ static int p8_music(lua_State *L) {
 // idx: 1-5, label: string, callback: function or nil to remove
 static int p8_menuitem_refs[5] = { LUA_NOREF, LUA_NOREF, LUA_NOREF, LUA_NOREF, LUA_NOREF };
 static int p8_menuitem(lua_State *L) {
-    int idx = (int)luaL_checkinteger(L, 1);
+    int idx = (int)p8_checknumber(L, 1);
     if (idx < 1 || idx > 5) return 0;
     // Free old ref
     if (p8_menuitem_refs[idx-1] != LUA_NOREF) {
@@ -1317,10 +1327,10 @@ static int p8_cstore(lua_State *L) {
     return 0;
 }
 static int p8_tline(lua_State *L) {
-    int x0 = (int)luaL_checknumber(L, 1);
-    int y0 = (int)luaL_checknumber(L, 2);
-    int x1 = (int)luaL_checknumber(L, 3);
-    int y1 = (int)luaL_checknumber(L, 4);
+    int x0 = (int)p8_checknumber(L, 1);
+    int y0 = (int)p8_checknumber(L, 2);
+    int x1 = (int)p8_checknumber(L, 3);
+    int y1 = (int)p8_checknumber(L, 4);
     float mx = (float)luaL_optnumber(L, 5, 0);
     float my = (float)luaL_optnumber(L, 6, 0);
     float mdx = (float)luaL_optnumber(L, 7, 0.125f); // 1/8 tile per pixel
@@ -1392,14 +1402,14 @@ static int p8_tline(lua_State *L) {
 
 // rrect / rrectfill — rounded rectangle (draws as regular rect, radius ignored for now)
 static int p8_rrect(lua_State *L) {
-    int x0 = (int)luaL_checknumber(L, 1);
-    int y0 = (int)luaL_checknumber(L, 2);
-    int x1 = (int)luaL_checknumber(L, 3);
-    int y1 = (int)luaL_checknumber(L, 4);
+    int x0 = (int)p8_checknumber(L, 1);
+    int y0 = (int)p8_checknumber(L, 2);
+    int x1 = (int)p8_checknumber(L, 3);
+    int y1 = (int)p8_checknumber(L, 4);
     if (x0 > x1) { int t = x0; x0 = x1; x1 = t; }
     if (y0 > y1) { int t = y0; y0 = y1; y1 = t; }
     int max_r = ((x1 - x0) < (y1 - y0) ? (x1 - x0) : (y1 - y0)) / 2;
-    int r = lua_gettop(L) >= 5 ? (int)luaL_checknumber(L, 5) : max_r;
+    int r = lua_gettop(L) >= 5 ? (int)p8_checknumber(L, 5) : max_r;
     if (r > max_r) r = max_r;
     if (r < 0) r = 0;
     int c = lua_gettop(L) >= 6 ? (int)lua_tonumber(L, 6) : p8_draw_color;
@@ -1441,14 +1451,14 @@ static int p8_rrect(lua_State *L) {
 }
 
 static int p8_rrectfill(lua_State *L) {
-    int x0 = (int)luaL_checknumber(L, 1);
-    int y0 = (int)luaL_checknumber(L, 2);
-    int x1 = (int)luaL_checknumber(L, 3);
-    int y1 = (int)luaL_checknumber(L, 4);
+    int x0 = (int)p8_checknumber(L, 1);
+    int y0 = (int)p8_checknumber(L, 2);
+    int x1 = (int)p8_checknumber(L, 3);
+    int y1 = (int)p8_checknumber(L, 4);
     if (x0 > x1) { int t = x0; x0 = x1; x1 = t; }
     if (y0 > y1) { int t = y0; y0 = y1; y1 = t; }
     int max_r = ((x1 - x0) < (y1 - y0) ? (x1 - x0) : (y1 - y0)) / 2;
-    int r = lua_gettop(L) >= 5 ? (int)luaL_checknumber(L, 5) : max_r;
+    int r = lua_gettop(L) >= 5 ? (int)p8_checknumber(L, 5) : max_r;
     if (r > max_r) r = max_r;
     if (r < 0) r = 0;
     int c = lua_gettop(L) >= 6 ? (int)lua_tonumber(L, 6) : p8_draw_color;
@@ -1523,39 +1533,45 @@ static int p8_yield(lua_State *L) {
 // PICO-8 bitwise ops work on the full 32-bit integer representation
 
 /* PICO-8 16.16 fixed-point conversion helpers */
-#define P8_TO_FX(n)    ((int32_t)((n) * 65536.0))
+// Values outside the 16.16 range wrap (as in PICO-8) instead of saturating
+static inline int32_t P8_TO_FX(lua_Number n) {
+    lua_Number y = n * 65536.0;
+    if (y > -2147483648.0 && y < 2147483648.0) return (int32_t)y;
+    if (y != y) return 0;
+    return (int32_t)(uint32_t)(uint64_t)(int64_t)fmod(y, 4294967296.0);
+}
 #define P8_FROM_FX(fx) ((lua_Number)(fx) / 65536.0)
 
 static int p8_band(lua_State *L) {
-    int32_t a = P8_TO_FX(luaL_checknumber(L, 1));
-    int32_t b = P8_TO_FX(luaL_checknumber(L, 2));
+    int32_t a = P8_TO_FX(p8_checknumber(L, 1));
+    int32_t b = P8_TO_FX(p8_checknumber(L, 2));
     lua_pushnumber(L, P8_FROM_FX(a & b));
     return 1;
 }
 
 static int p8_bor(lua_State *L) {
-    int32_t a = P8_TO_FX(luaL_checknumber(L, 1));
-    int32_t b = P8_TO_FX(luaL_checknumber(L, 2));
+    int32_t a = P8_TO_FX(p8_checknumber(L, 1));
+    int32_t b = P8_TO_FX(p8_checknumber(L, 2));
     lua_pushnumber(L, P8_FROM_FX(a | b));
     return 1;
 }
 
 static int p8_bxor(lua_State *L) {
-    int32_t a = P8_TO_FX(luaL_checknumber(L, 1));
-    int32_t b = P8_TO_FX(luaL_checknumber(L, 2));
+    int32_t a = P8_TO_FX(p8_checknumber(L, 1));
+    int32_t b = P8_TO_FX(p8_checknumber(L, 2));
     lua_pushnumber(L, P8_FROM_FX(a ^ b));
     return 1;
 }
 
 static int p8_bnot(lua_State *L) {
-    int32_t a = P8_TO_FX(luaL_checknumber(L, 1));
+    int32_t a = P8_TO_FX(p8_checknumber(L, 1));
     lua_pushnumber(L, P8_FROM_FX(~a));
     return 1;
 }
 
 static int p8_shl(lua_State *L) {
-    int32_t fx = P8_TO_FX(luaL_checknumber(L, 1));
-    int n = (int)luaL_checknumber(L, 2);
+    int32_t fx = P8_TO_FX(p8_checknumber(L, 1));
+    int n = (int)p8_checknumber(L, 2);
     if (n >= 32 || n <= -32) fx = 0;
     else if (n >= 0) fx <<= n;
     else fx = (int32_t)((uint32_t)fx >> (-n));
@@ -1564,8 +1580,8 @@ static int p8_shl(lua_State *L) {
 }
 
 static int p8_shr(lua_State *L) {
-    int32_t fx = P8_TO_FX(luaL_checknumber(L, 1));
-    int n = (int)luaL_checknumber(L, 2);
+    int32_t fx = P8_TO_FX(p8_checknumber(L, 1));
+    int n = (int)p8_checknumber(L, 2);
     if (n >= 32 || n <= -32) fx = (fx < 0) ? -1 : 0;
     else if (n >= 0) fx >>= n;  /* arithmetic (signed) right shift */
     else fx <<= (-n);
@@ -1574,8 +1590,8 @@ static int p8_shr(lua_State *L) {
 }
 
 static int p8_lshr(lua_State *L) {
-    uint32_t fx = (uint32_t)P8_TO_FX(luaL_checknumber(L, 1));
-    int n = (int)luaL_checknumber(L, 2);
+    uint32_t fx = (uint32_t)P8_TO_FX(p8_checknumber(L, 1));
+    int n = (int)p8_checknumber(L, 2);
     if (n >= 32 || n <= -32) fx = 0;
     else if (n >= 0) fx >>= n;  /* logical (unsigned) right shift */
     else fx <<= (-n);
@@ -1584,16 +1600,16 @@ static int p8_lshr(lua_State *L) {
 }
 
 static int p8_rotl(lua_State *L) {
-    uint32_t fx = (uint32_t)P8_TO_FX(luaL_checknumber(L, 1));
-    int n = (int)luaL_checknumber(L, 2) & 31;
+    uint32_t fx = (uint32_t)P8_TO_FX(p8_checknumber(L, 1));
+    int n = (int)p8_checknumber(L, 2) & 31;
     fx = (fx << n) | (fx >> (32 - n));
     lua_pushnumber(L, P8_FROM_FX((int32_t)fx));
     return 1;
 }
 
 static int p8_rotr(lua_State *L) {
-    uint32_t fx = (uint32_t)P8_TO_FX(luaL_checknumber(L, 1));
-    int n = (int)luaL_checknumber(L, 2) & 31;
+    uint32_t fx = (uint32_t)P8_TO_FX(p8_checknumber(L, 1));
+    int n = (int)p8_checknumber(L, 2) & 31;
     fx = (fx >> n) | (fx << (32 - n));
     lua_pushnumber(L, P8_FROM_FX((int32_t)fx));
     return 1;
@@ -1604,8 +1620,8 @@ static int p8_rotr(lua_State *L) {
 // ============================================================
 
 static int p8_sget(lua_State *L) {
-    int x = (int)luaL_checknumber(L, 1);
-    int y = (int)luaL_checknumber(L, 2);
+    int x = (int)p8_checknumber(L, 1);
+    int y = (int)p8_checknumber(L, 2);
     if (x < 0 || x >= 128 || y < 0 || y >= 128) {
         lua_pushinteger(L, 0);
         return 1;
@@ -1618,8 +1634,8 @@ static int p8_sget(lua_State *L) {
 }
 
 static int p8_sset(lua_State *L) {
-    int x = (int)luaL_checknumber(L, 1);
-    int y = (int)luaL_checknumber(L, 2);
+    int x = (int)p8_checknumber(L, 1);
+    int y = (int)p8_checknumber(L, 2);
     int c = (int)luaL_optnumber(L, 3, p8_draw_color) & 0xF;
     if (x < 0 || x >= 128 || y < 0 || y >= 128) return 0;
     int addr = (y * 64) + (x / 2);
@@ -1631,30 +1647,30 @@ static int p8_sset(lua_State *L) {
 }
 
 static int p8_fget(lua_State *L) {
-    int n = (int)luaL_checknumber(L, 1);
+    int n = (int)p8_checknumber(L, 1);
     if (n < 0 || n >= 256) { lua_pushinteger(L, 0); return 1; }
     uint8_t flags = p8_mem[P8_FLAGS + n];
     if (lua_isnoneornil(L, 2)) {
         lua_pushinteger(L, flags);
     } else {
-        int f = (int)luaL_checknumber(L, 2);
+        int f = (int)p8_checknumber(L, 2);
         lua_pushboolean(L, (flags >> f) & 1);
     }
     return 1;
 }
 
 static int p8_fset(lua_State *L) {
-    int n = (int)luaL_checknumber(L, 1);
+    int n = (int)p8_checknumber(L, 1);
     if (n < 0 || n >= 256) return 0;
     if (lua_isboolean(L, 3)) {
-        int f = (int)luaL_checknumber(L, 2);
+        int f = (int)p8_checknumber(L, 2);
         int v = lua_toboolean(L, 3);
         if (v)
             p8_mem[P8_FLAGS + n] |= (1 << f);
         else
             p8_mem[P8_FLAGS + n] &= ~(1 << f);
     } else {
-        p8_mem[P8_FLAGS + n] = (uint8_t)(int)luaL_checknumber(L, 2);
+        p8_mem[P8_FLAGS + n] = (uint8_t)(int)p8_checknumber(L, 2);
     }
     return 0;
 }
@@ -1683,7 +1699,7 @@ static int p8_pal(lua_State *L) {
         }
         return 0;
     }
-    int c0 = (int)luaL_checknumber(L, 1) & 0xF;
+    int c0 = (int)p8_checknumber(L, 1) & 0xF;
     int c1v = (int)luaL_optnumber(L, 2, 0);
     int c1 = c1v & 0xF;
     int p = (int)luaL_optnumber(L, 3, 0);
@@ -1699,7 +1715,7 @@ static int p8_palt(lua_State *L) {
         p8_palt_mask = 0x0001; // reset: only color 0 transparent
         return 0;
     }
-    int c = (int)luaL_checknumber(L, 1) & 0xF;
+    int c = (int)p8_checknumber(L, 1) & 0xF;
     int t = lua_toboolean(L, 2);
     if (t)
         p8_palt_mask |= (1 << c);
@@ -1714,7 +1730,7 @@ static int p8_fillp(lua_State *L) {
         p8_fill_transparent = false;
         return 0;
     }
-    lua_Number p = luaL_checknumber(L, 1);
+    lua_Number p = p8_checknumber(L, 1);
     // PICO-8 convention: fillp(pattern + 0.5) enables transparency.
     // Threshold 0.25 instead of 0.5 to tolerate 32-bit float rounding.
     int ip = (int)p;
@@ -1731,7 +1747,7 @@ static int p8_fillp(lua_State *L) {
 // ============================================================
 
 static int p8_peek(lua_State *L) {
-    int addr = (int)luaL_checknumber(L, 1);
+    int addr = (int)p8_checknumber(L, 1);
     int n = (int)luaL_optnumber(L, 2, 1);
     if (n == 1) {
         if (addr < 0 || addr >= P8_MEM_SIZE) { lua_pushinteger(L, 0); return 1; }
@@ -1749,18 +1765,18 @@ static int p8_peek(lua_State *L) {
 }
 
 static int p8_poke(lua_State *L) {
-    int addr = (int)luaL_checknumber(L, 1);
+    int addr = (int)p8_checknumber(L, 1);
     int nargs = lua_gettop(L);
     for (int i = 2; i <= nargs; i++) {
         int a = addr + (i - 2);
         if (a >= 0 && a < P8_MEM_SIZE)
-            p8_mem[a] = (uint8_t)(int)luaL_checknumber(L, i);
+            p8_mem[a] = (uint8_t)(int)p8_checknumber(L, i);
     }
     return 0;
 }
 
 static int p8_peek2(lua_State *L) {
-    int addr = (int)luaL_checknumber(L, 1);
+    int addr = (int)p8_checknumber(L, 1);
     int n = (int)luaL_optnumber(L, 2, 1);
     for (int i = 0; i < n; i++) {
         int a = addr + i * 2;
@@ -1776,12 +1792,12 @@ static int p8_peek2(lua_State *L) {
 }
 
 static int p8_poke2(lua_State *L) {
-    int addr = (int)luaL_checknumber(L, 1);
+    int addr = (int)p8_checknumber(L, 1);
     int nargs = lua_gettop(L);
     for (int i = 2; i <= nargs; i++) {
         int a = addr + (i - 2) * 2;
         if (a >= 0 && a + 1 < P8_MEM_SIZE) {
-            int16_t val = (int16_t)(int)luaL_checknumber(L, i);
+            int16_t val = (int16_t)(int)p8_checknumber(L, i);
             uint16_t uval = (uint16_t)val;
             p8_mem[a] = uval & 0xFF;
             p8_mem[a+1] = (uval >> 8) & 0xFF;
@@ -1791,7 +1807,7 @@ static int p8_poke2(lua_State *L) {
 }
 
 static int p8_peek4(lua_State *L) {
-    int addr = (int)luaL_checknumber(L, 1);
+    int addr = (int)p8_checknumber(L, 1);
     int n = (int)luaL_optnumber(L, 2, 1);
     for (int i = 0; i < n; i++) {
         int a = addr + i * 4;
@@ -1807,13 +1823,13 @@ static int p8_peek4(lua_State *L) {
 }
 
 static int p8_poke4(lua_State *L) {
-    int addr = (int)luaL_checknumber(L, 1);
+    int addr = (int)p8_checknumber(L, 1);
     int nargs = lua_gettop(L);
     for (int i = 2; i <= nargs; i++) {
         int a = addr + (i - 2) * 4;
         if (a >= 0 && a + 3 < P8_MEM_SIZE) {
             /* Convert from float to 16.16 fixed-point raw 32-bit */
-            int32_t val = (int32_t)(luaL_checknumber(L, i) * 65536.0);
+            int32_t val = (int32_t)(p8_checknumber(L, i) * 65536.0);
             p8_mem[a]   = val & 0xFF;
             p8_mem[a+1] = (val >> 8) & 0xFF;
             p8_mem[a+2] = (val >> 16) & 0xFF;
@@ -1824,9 +1840,9 @@ static int p8_poke4(lua_State *L) {
 }
 
 static int p8_memcpy(lua_State *L) {
-    int dest = (int)luaL_checknumber(L, 1);
-    int src = (int)luaL_checknumber(L, 2);
-    int len = (int)luaL_checknumber(L, 3);
+    int dest = (int)p8_checknumber(L, 1);
+    int src = (int)p8_checknumber(L, 2);
+    int len = (int)p8_checknumber(L, 3);
     if (dest < 0 || src < 0 || len <= 0) return 0;
     if (dest + len > P8_MEM_SIZE) len = P8_MEM_SIZE - dest;
     if (src + len > P8_MEM_SIZE) len = P8_MEM_SIZE - src;
@@ -1835,9 +1851,9 @@ static int p8_memcpy(lua_State *L) {
 }
 
 static int p8_memset(lua_State *L) {
-    int dest = (int)luaL_checknumber(L, 1);
-    int val = (int)luaL_checknumber(L, 2);
-    int len = (int)luaL_checknumber(L, 3);
+    int dest = (int)p8_checknumber(L, 1);
+    int val = (int)p8_checknumber(L, 2);
+    int len = (int)p8_checknumber(L, 3);
     if (dest < 0 || len <= 0) return 0;
     if (dest + len > P8_MEM_SIZE) len = P8_MEM_SIZE - dest;
     memset(&p8_mem[dest], val & 0xFF, len);
@@ -1883,7 +1899,7 @@ static int p8_cartdata_fn(lua_State *L) {
 }
 
 static int p8_dget(lua_State *L) {
-    int i = (int)luaL_checknumber(L, 1);
+    int i = (int)p8_checknumber(L, 1);
     if (i < 0 || i >= 64 || !p8_cartdata_open) {
         lua_pushnumber(L, 0);
         return 1;
@@ -1893,8 +1909,8 @@ static int p8_dget(lua_State *L) {
 }
 
 static int p8_dset(lua_State *L) {
-    int i = (int)luaL_checknumber(L, 1);
-    float v = (float)luaL_checknumber(L, 2);
+    int i = (int)p8_checknumber(L, 1);
+    float v = (float)p8_checknumber(L, 2);
     if (i >= 0 && i < 64 && p8_cartdata_open) {
         p8_cartdata[i] = v;
         cartdata_save();

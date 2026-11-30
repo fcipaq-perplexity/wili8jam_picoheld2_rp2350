@@ -1134,8 +1134,10 @@ static bool transform_chars(buf_t *out, const char *line, size_t len,
                     weight *= 0.5;
                     i++;
                 }
+                /* as a hex float, so it wraps like a hex literal (lobject.c) */
                 char nbuf[32];
-                snprintf(nbuf, sizeof(nbuf), "%.10g", (double)int_val + frac);
+                snprintf(nbuf, sizeof(nbuf), "0x%x.%04x", (unsigned)int_val,
+                         (unsigned)(frac * 65536.0 + 0.5) & 0xffffu);
                 buf_puts(out, nbuf);
             } else {
                 char nbuf[16];
