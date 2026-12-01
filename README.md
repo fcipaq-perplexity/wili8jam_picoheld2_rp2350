@@ -74,6 +74,11 @@ each; saving/loading takes about a second).
 - The file is fully checked (CRC) before anything is overwritten, so a damaged
   or mismatched file only shows a message.
 
+## Prebuilt firmware
+
+Ready-to-flash `.uf2` files for both board variants and a short flashing
+how-to are in [`artifacts/`](artifacts/HOWTO.md).
+
 ## Building
 
 ### Prerequisites
