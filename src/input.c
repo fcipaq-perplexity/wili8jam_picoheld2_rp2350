@@ -5,16 +5,9 @@
  *   D-pad / analog stick -> btn 0..3 (left, right, up, down)
  *   A -> btn 4 (O)      B -> btn 5 (X)      START -> btn 6 (pause/menu)
  *
- * System combos (handled here, work everywhere; while SELECT is held the
- * game sees no buttons at all):
- *   SELECT + START  -> exit cart / back to the cart picker
- *   SELECT + L      -> toggle screen scaling (crop 2x <-> fit 1.875x)
- *   SELECT + UP/DN  -> volume up/down
- *   SELECT + LT/RT  -> backlight darker/brighter
- *   SELECT + X      -> sampling profiler on/off (reports on USB serial)
- *   SELECT + A      -> save state      SELECT + B -> load state
- *   SELECT + Y      -> next save state slot
- *   hold R (2 s)    -> power off
+ * SELECT opens the system menu (sysmenu.c: volume, brightness, screen,
+ * save states, exit, launcher, power off); while SELECT is held the game sees
+ * no buttons. Hold R (2 s) powers off, as an emergency fallback.
  */
 #include "input.h"
 #include <stdio.h>
@@ -23,7 +16,6 @@
 #include "lauxlib.h"
 #include "pico/stdlib.h"
 #include "held_hw.h"
-#include "held_prof.h"
 #include "audio.h"
 
 #define POWER_OFF_HOLD_MS 2000
@@ -36,10 +28,9 @@ static uint8_t  p8_state;   // PICO-8 buttons 0..6 (bit i = btn i), player 0
 // 0 = not held, 1..15 = initial delay, 16+ = repeating every 4 frames
 static uint8_t btnp_hold[2][7]; // 7 buttons: 0-5 + menu(6)
 
-static volatile bool exit_req = false;
-static int savestate_req = INPUT_SS_NONE;
+static volatile bool menu_req = false;
 static int volume_level = 8;          // 0..10, matches audio.c default
-static bool settings_changed = false; // volume / backlight changed by a combo
+static bool settings_changed = false; // volume / backlight changed in the menu
 
 // settings.c saves the shared settings before power off (no-op in hwtest)
 __attribute__((weak)) void input_before_power_off(void) {}
@@ -50,37 +41,7 @@ static inline bool pressed_edge(uint32_t bit) {
 }
 
 static void handle_system_combos(void) {
-    if (raw_now & HELD_BTN_SELECT) {
-        if (pressed_edge(HELD_BTN_START)) exit_req = true;
-        if (pressed_edge(HELD_BTN_L)) {
-            int m = held_lcd_get_scale_mode() == HELD_SCALE_CROP ? HELD_SCALE_FIT : HELD_SCALE_CROP;
-            held_lcd_set_scale_mode(m);
-            printf("screen: %s\n", m == HELD_SCALE_FIT ? "fit" : "crop");
-        }
-        if (pressed_edge(HELD_BTN_UP) && volume_level < 10) {
-            audio_volume(++volume_level);
-            settings_changed = true;
-            printf("volume: %d\n", volume_level);
-        }
-        if (pressed_edge(HELD_BTN_DOWN) && volume_level > 0) {
-            audio_volume(--volume_level);
-            settings_changed = true;
-            printf("volume: %d\n", volume_level);
-        }
-        if (pressed_edge(HELD_BTN_A)) savestate_req = INPUT_SS_SAVE;
-        if (pressed_edge(HELD_BTN_B)) savestate_req = INPUT_SS_LOAD;
-        if (pressed_edge(HELD_BTN_Y)) savestate_req = INPUT_SS_SLOT;
-        if (pressed_edge(HELD_BTN_X)) {
-            if (held_prof_active()) held_prof_stop(); else held_prof_start(5000);
-            printf("profiler: %s\n", held_prof_active() ? "on" : "off");
-        }
-        if (pressed_edge(HELD_BTN_LEFT) || pressed_edge(HELD_BTN_RIGHT)) {
-            int bl = held_backlight_get() + (pressed_edge(HELD_BTN_RIGHT) ? 10 : -10);
-            held_backlight_set(bl);
-            settings_changed = true;
-            printf("backlight: %d\n", held_backlight_get());
-        }
-    }
+    if (pressed_edge(HELD_BTN_SELECT)) menu_req = true;
 
     // long press R -> power off
     uint32_t now_ms = to_ms_since_boot(get_absolute_time());
@@ -124,9 +85,9 @@ void input_update(void) {
     }
 }
 
-bool input_exit_requested(void) {
-    if (exit_req) {
-        exit_req = false;
+bool input_menu_requested(void) {
+    if (menu_req) {
+        menu_req = false;
         return true;
     }
     return false;
@@ -149,10 +110,8 @@ bool input_settings_changed(bool clear) {
     return c;
 }
 
-int input_savestate_request(void) {
-    int r = savestate_req;
-    savestate_req = INPUT_SS_NONE;
-    return r;
+void input_settings_mark_changed(void) {
+    settings_changed = true;
 }
 
 uint32_t input_raw_buttons(void) {
@@ -184,8 +143,7 @@ void input_flush(void) {
     for (int p = 0; p < 2; p++)
         for (int i = 0; i < 7; i++)
             if (btnp_hold[p][i]) btnp_hold[p][i] = 255;
-    exit_req = false;
-    savestate_req = INPUT_SS_NONE;
+    menu_req = false;
 }
 
 // --- No keyboard / mouse on this device ---

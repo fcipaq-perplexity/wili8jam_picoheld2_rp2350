@@ -8,7 +8,6 @@
 | `wili8jam_v1.4_buydisplay.fap` | the firmware as a launcher app, Pico Held 2 **v1.4** (Buydisplay panel) |
 | `wili8jam_v1.5_sunmaxic.uf2` | the firmware for flashing directly (no launcher), v1.5 |
 | `wili8jam_v1.4_buydisplay.uf2` | the firmware for flashing directly (no launcher), v1.4 |
-| `hwtest_*.fap` / `hwtest_*.uf2` | hardware test (display, buttons, stick, sound), same variants |
 
 The variants differ only in the LCD panel init: with the wrong file the screen
 stays dark or shows garbage. Nothing breaks, just use the other one.
@@ -21,11 +20,10 @@ Launcher: <https://github.com/fcipaq-perplexity/picoheld2_flash_launcher_rp2350>
    the name shown in the launcher menu).
 2. Start it from the launcher's "Choose app" menu. The first start (and the
    first start after replacing the file) flashes it into a slot.
-3. **SELECT + START in the cart picker** goes back to the launcher.
+3. **SELECT** opens the menu; "back to launcher" returns to the launcher.
 
 Brightness and volume are shared with the launcher and the other apps
-(`/config/settings.ini`). Changes made with the SELECT combos are saved when
-you leave a cart, leave wili8jam or switch off.
+(`/config/settings.ini`). Changes made in the menu are saved when it closes.
 
 **Don't drag a wili8jam `.uf2` onto the BOOTSEL drive while the launcher is
 installed:** it would replace the launcher. To update, just replace the
@@ -47,11 +45,14 @@ installed:** it would replace the launcher. To update, just replace the
 
 ## Controls in short
 
-D-pad / stick = arrows, A = O, B = X, START = pause.
-SELECT + START: back to the picker (in the picker: back to the launcher).
-SELECT + A / B / Y: save state, load state, next slot. SELECT + L: crop / fit
-screen. SELECT + UP / DOWN: volume (0-10). SELECT + LEFT / RIGHT: backlight.
-Hold R for 2 s: power off.
+D-pad / stick = arrows, A = O, B = X, START = pause (`btn(6)`).
+
+**SELECT opens the menu:** continue, the cart's own menu entries, save /
+load state (LEFT/RIGHT = slot 1-4), volume, brightness, screen (crop / fit),
+restart cart, exit cart, back to launcher, power off. UP/DOWN choose,
+LEFT/RIGHT change, A selects, B or SELECT closes.
+
+Hold R for 2 s: power off (emergency fallback).
 
 Save states only load with the firmware build they were saved with: after
 installing a new firmware, older states are rejected.

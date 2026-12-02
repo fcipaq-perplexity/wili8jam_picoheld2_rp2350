@@ -52,6 +52,12 @@ void p8_cleanup_globals(lua_State *L);
 // runs; p8_cleanup_globals() restores them.
 void p8_hide_nonp8_globals(lua_State *L);
 
+// Cart menu items (menuitem()), shown in the system menu
+const char *p8_menuitem_label(int i);          // i = 0..4, NULL = no item
+int  p8_menuitem_flags_get(int i);             // bit 0/1: left/right go to the callback
+bool p8_menuitem_call(lua_State *L, int i, int buttons);  // true = keep menu open
+void p8_menuitems_clear(lua_State *L);
+
 #ifdef __cplusplus
 }
 #endif

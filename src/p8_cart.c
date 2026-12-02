@@ -21,6 +21,7 @@
 #include "hardware/structs/scb.h"
 #include "savestate.h"
 #include "settings.h"
+#include "sysmenu.h"
 
 void lua_pool_usage(uint32_t *sram_used, uint32_t *sram_size, uint32_t *psram_used);
 
@@ -400,7 +401,7 @@ static char cart_last_error[160];
 
 static void cart_set_error(const char *err) {
     // Leaving a cart with SELECT+START is not an error
-    if (strstr(err, "stopped (select+start)")) return;
+    if (strstr(err, "stopped (menu)")) return;
     snprintf(cart_last_error, sizeof(cart_last_error), "%s", err);
 }
 
@@ -429,11 +430,10 @@ static bool call_global(lua_State *L, const char *name) {
 }
 
 // ------------------------------------------------------------
-// Save states (SELECT+A save, SELECT+B load, SELECT+Y slot) and the short
-// on-screen messages for them. The message is drawn over the top rows of the
+// Save states (from the system menu) and the short on-screen messages for
+// them. The message is drawn over the top rows of the
 // PICO-8 screen only for the presented frame; screen memory is restored after.
 // ------------------------------------------------------------
-static int  ss_slot = 0;
 static char toast_msg[40];
 static int  toast_frames = 0;
 
@@ -465,16 +465,8 @@ static void toast_now(const char *m) {
     held_lcd_set_frame_drop(true);
 }
 
-static void handle_savestate(lua_State *L, int req) {
+static void handle_savestate(lua_State *L, bool save, int ss_slot) {
     char msg[40];
-    if (req == INPUT_SS_SLOT) {
-        ss_slot = (ss_slot + 1) % SAVESTATE_SLOTS;
-        snprintf(msg, sizeof(msg), "slot %d %s", ss_slot + 1,
-                 savestate_exists(current_cart_path, ss_slot) ? "(saved)" : "(empty)");
-        toast(msg, 60);
-        return;
-    }
-    bool save = req == INPUT_SS_SAVE;
     toast_now(save ? "saving..." : "loading...");
     audio_pause();
     int rc = save ? savestate_save(L, current_cart_path, ss_slot, msg, sizeof(msg))
@@ -523,8 +515,9 @@ static void cart_gameloop_inner(lua_State *L) {
     xip_ctrl_hw->ctr_hit = 0;           // XIP cache counters (write clears)
     xip_ctrl_hw->ctr_acc = 0;
 
-    input_savestate_request();   // drop requests made outside the game loop
+    input_menu_requested();   // drop a request made outside the game loop
     toast_frames = 0;
+    bool stop = false;
 
     // Main game loop
     while (true) {
@@ -537,16 +530,28 @@ static void cart_gameloop_inner(lua_State *L) {
         input_update();
         ST_LAP(st_input);
 
-        // SELECT+START exits the cart
-        if (input_exit_requested()) {
-            printf("SELECT+START pressed, stopping cart\n");
-            break;
-        }
-
-        // SELECT+A / B / Y: save state, load state, next slot
-        int ss_req = input_savestate_request();
-        if (ss_req != INPUT_SS_NONE) {
-            handle_savestate(L, ss_req);
+        // SELECT: system menu
+        if (input_menu_requested()) {
+            bool reopen;
+            do {
+                reopen = false;
+                sysmenu_result_t r = sysmenu_run(SYSMENU_CART);
+                switch (r.action) {
+                case SM_SAVE: handle_savestate(L, true, r.slot); break;
+                case SM_LOAD: handle_savestate(L, false, r.slot); break;
+                case SM_RESTART:
+                case SM_EXIT: stop = true; break;
+                case SM_MENUITEM:
+                    // the cart's callback; returning true keeps the menu open
+                    reopen = p8_menuitem_call(L, r.item, r.buttons);
+                    break;
+                default: break;
+                }
+            } while (reopen);
+            if (stop) {
+                printf("cart stopped from the menu\n");
+                break;
+            }
             t_mark = get_absolute_time();
         }
 
@@ -763,6 +768,7 @@ int p8_cart_run(lua_State *L, const char *path) {
 
     // Clear all user-defined globals from any previously loaded cart
     p8_cleanup_globals(L);
+    p8_menuitems_clear(L);
     p8_reset_time();
     p8_set_target_fps(30);
     p8_hide_nonp8_globals(L);
@@ -1340,14 +1346,11 @@ const char *p8_cart_picker(void) {
             return NULL;
         }
 
-        // SELECT+START -> back to the launcher (when started by it)
-        if (input_exit_requested() && settings_started_by_launcher())
-            settings_return_to_launcher();
-
-        // brightness / volume changed here with the SELECT combos: save once
-        // SELECT is released
-        if (!(input_raw_buttons() & HELD_BTN_SELECT) && input_settings_changed(false))
-            settings_save_if_changed();
+        // SELECT: system menu (volume, brightness, launcher, power off)
+        if (input_menu_requested()) {
+            sysmenu_run(SYSMENU_PICKER);
+            last_selected = -1;
+        }
 
         if (pick_count > 0) {
             if (input_btnp(2, 0)) pick_selected = (pick_selected + pick_count - 1) % pick_count;
@@ -1431,10 +1434,7 @@ const char *p8_cart_picker(void) {
 
         // footer
         gfx_rectfill(4, 115, 123, 115, 5);
-        gfx_print_w(settings_started_by_launcher() ? "a:run b:back sel+start:menu"
-                    : held_lcd_get_scale_mode() == HELD_SCALE_FIT ? "a:run b:back  sel+l:crop"
-                                                                   : "a:run b:back  sel+l:fit",
-                    5, 118, 13, 4);
+        gfx_print_w("a:run  b:back  select:menu", 5, 118, 13, 4);
 
         gfx_flip();
         frame++;
@@ -1447,7 +1447,7 @@ void p8_cart_error_screen(const char *title, const char *msg) {
     input_flush();
     while (true) {
         input_update();
-        if (input_btnp(4, 0) || input_btnp(5, 0) || input_exit_requested()) break;
+        if (input_btnp(4, 0) || input_btnp(5, 0) || input_menu_requested()) break;
         int ch = getchar_timeout_us(0);
         if (ch == '\r' || ch == '\n') break;
 

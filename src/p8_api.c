@@ -12,6 +12,7 @@
 #include "gfx.h"
 #include "input.h"
 #include "audio.h"
+#include "sysmenu.h"
 
 #include "lua.h"
 #include "lauxlib.h"
@@ -455,10 +456,14 @@ static int p8_flip(lua_State *L) {
         sleep_ms(33);
     }
     // PICO-8 updates the buttons on flip(). This also lets carts that loop
-    // on flip() inside _update/_draw be left with SELECT+START.
+    // on flip() inside _update/_draw open the system menu (SELECT).
     input_update();
-    if (input_exit_requested())
-        return luaL_error(L, "stopped (select+start)");
+    if (input_menu_requested()) {
+        // carts with their own flip() loop: menu without save states
+        sysmenu_result_t r = sysmenu_run(SYSMENU_FLIP);
+        if (r.action == SM_EXIT || r.action == SM_RESTART)
+            return luaL_error(L, "stopped (menu)");
+    }
     return 0;
 }
 
@@ -1280,20 +1285,66 @@ static int p8_music(lua_State *L) {
 // menuitem(idx, [label], [callback]) — store menu items for pause menu
 // idx: 1-5, label: string, callback: function or nil to remove
 static int p8_menuitem_refs[5] = { LUA_NOREF, LUA_NOREF, LUA_NOREF, LUA_NOREF, LUA_NOREF };
+static char p8_menuitem_labels[5][20];   // "" = no item
+static uint8_t p8_menuitem_flags[5];     // bit 0: left, bit 1: right reach the callback
+
+// menuitem(index, [label], [callback])
+// index 1..5; bits 8/9 of index: also pass left/right presses to the callback
+// (PICO-8 0.2). No label removes the item.
 static int p8_menuitem(lua_State *L) {
-    int idx = (int)p8_checknumber(L, 1);
+    int raw = (int)p8_checknumber(L, 1);
+    int idx = raw & 0xff;
     if (idx < 1 || idx > 5) return 0;
-    // Free old ref
     if (p8_menuitem_refs[idx-1] != LUA_NOREF) {
         luaL_unref(L, LUA_REGISTRYINDEX, p8_menuitem_refs[idx-1]);
         p8_menuitem_refs[idx-1] = LUA_NOREF;
     }
-    // Store callback if provided
-    if (lua_isfunction(L, 3)) {
-        lua_pushvalue(L, 3);
-        p8_menuitem_refs[idx-1] = luaL_ref(L, LUA_REGISTRYINDEX);
+    p8_menuitem_labels[idx-1][0] = 0;
+    p8_menuitem_flags[idx-1] = (uint8_t)((raw >> 8) & 3);
+    if (lua_type(L, 2) == LUA_TSTRING) {
+        snprintf(p8_menuitem_labels[idx-1], sizeof(p8_menuitem_labels[0]), "%s", lua_tostring(L, 2));
+        if (lua_isfunction(L, 3)) {
+            lua_pushvalue(L, 3);
+            p8_menuitem_refs[idx-1] = luaL_ref(L, LUA_REGISTRYINDEX);
+        }
     }
     return 0;
+}
+
+const char *p8_menuitem_label(int i) {
+    if (i < 0 || i > 4 || !p8_menuitem_labels[i][0]) return NULL;
+    return p8_menuitem_labels[i];
+}
+
+int p8_menuitem_flags_get(int i) {
+    return (i < 0 || i > 4) ? 0 : p8_menuitem_flags[i];
+}
+
+// Run the callback of item i (0..4) with the PICO-8 button bitfield
+// (1 = left, 2 = right, 32 = X/select). Returns true if the cart wants the
+// menu to stay open.
+bool p8_menuitem_call(lua_State *L, int i, int buttons) {
+    if (i < 0 || i > 4 || p8_menuitem_refs[i] == LUA_NOREF) return false;
+    lua_rawgeti(L, LUA_REGISTRYINDEX, p8_menuitem_refs[i]);
+    lua_pushinteger(L, buttons);
+    if (lua_pcall(L, 1, 1, 0) != LUA_OK) {
+        printf("menuitem %d: %s\n", i + 1, lua_tostring(L, -1));
+        lua_pop(L, 1);
+        return false;
+    }
+    bool keep = lua_toboolean(L, -1);
+    lua_pop(L, 1);
+    return keep;
+}
+
+// new cart: forget the menu items of the previous one
+void p8_menuitems_clear(lua_State *L) {
+    for (int i = 0; i < 5; i++) {
+        if (p8_menuitem_refs[i] != LUA_NOREF) luaL_unref(L, LUA_REGISTRYINDEX, p8_menuitem_refs[i]);
+        p8_menuitem_refs[i] = LUA_NOREF;
+        p8_menuitem_labels[i][0] = 0;
+        p8_menuitem_flags[i] = 0;
+    }
 }
 
 // extcmd(cmd) — system commands (screenshot, video, etc.)
@@ -2259,7 +2310,7 @@ void p8_api_savestate_regions(ss_region_fn fn, void *ud) {
     R(p8_draw_pal); R(p8_display_pal); R(p8_palt_mask);
     R(p8_fill_pattern); R(p8_fill_transparent);
     R(p8_rng_state); R(p8_last_print_w); R(p8_target_fps);
-    R(p8_time_ticks); R(p8_menuitem_refs);
+    R(p8_time_ticks); R(p8_menuitem_refs); R(p8_menuitem_labels); R(p8_menuitem_flags);
     R(p8_cartdata_open); R(p8_cartdata_id); R(p8_cartdata);
 #undef R
 }

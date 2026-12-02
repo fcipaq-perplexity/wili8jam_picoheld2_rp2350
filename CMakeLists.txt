@@ -136,6 +136,7 @@ add_executable(wili8jam
     src/lua_pin.c
     src/savestate.c
     src/settings.c
+    src/sysmenu.c
     src/sdcard.c
     src/gfx.c
     src/input.c
@@ -220,6 +221,9 @@ if(HELD_HOT_CODE_IN_RAM)
 endif()
 
 # --- Hardware bring-up test (display, colours, scaling, buttons, audio) ---
+# Not built by default; for bringing up new hardware: -DPICOHELD2_BUILD_HWTEST=ON
+option(PICOHELD2_BUILD_HWTEST "Build the picoheld2_hwtest bring-up firmware" OFF)
+if (PICOHELD2_BUILD_HWTEST)
 add_executable(picoheld2_hwtest
     src/hwtest.c
     src/held_hw.cpp
@@ -248,3 +252,4 @@ target_link_libraries(picoheld2_hwtest PRIVATE
 pico_enable_stdio_usb(picoheld2_hwtest 1)
 pico_enable_stdio_uart(picoheld2_hwtest 0)
 pico_add_extra_outputs(picoheld2_hwtest)
+endif()

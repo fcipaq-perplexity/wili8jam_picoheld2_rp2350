@@ -948,6 +948,10 @@ void gfx_set_display_pal(const uint8_t *pal) {
     gfx_disp_pal = pal;
 }
 
+const uint8_t *gfx_get_display_pal(void) {
+    return gfx_disp_pal;
+}
+
 // --- Lua bindings ---
 
 static int l_cls(lua_State *L) {

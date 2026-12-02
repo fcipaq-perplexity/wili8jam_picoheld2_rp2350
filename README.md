@@ -43,19 +43,34 @@ The hardware drivers in `picoengine/` are the Pico Engine library (LCD, buttons,
 | A | 🅾️ (O) |
 | B | ❎ (X) |
 | START | pause/menu button (`btn(6)`) |
-| SELECT + START | exit the cart, back to the cart picker (also leaves the REPL); in the picker: back to the launcher |
-| SELECT + L | toggle screen scaling: crop (2x) / fit (1.875x) |
-| SELECT + UP / DOWN | volume (0-10) |
-| SELECT + LEFT / RIGHT | backlight |
-| `audio.lowpass(hz)` (REPL) | audio low-pass cutoff, 0 = off (default 1500, `HELD_AUDIO_LOWPASS_HZ`) |
-| SELECT + X | sampling profiler on/off (output on USB serial in the game loop) |
-| SELECT + A | save state (current slot) |
-| SELECT + B | load state (current slot) |
-| SELECT + Y | next save state slot (1-4) |
-| hold R (2 s) | power off |
+| SELECT | system menu (see below); leaves the REPL / error screen |
+| hold R (2 s) | power off (emergency fallback, also in the menu) |
 | SELECT while powering on | USB bootloader (hard-wired to BOOTSEL) |
+| `audio.lowpass(hz)` (REPL) | audio low-pass cutoff, 0 = off (default 1500, `HELD_AUDIO_LOWPASS_HZ`) |
+| `sys.prof()` (REPL) | sampling profiler (output on USB serial in the game loop) |
 
-While SELECT is held the cart sees no buttons.
+### System menu (SELECT)
+
+UP/DOWN choose, LEFT/RIGHT change a value, A selects, B or SELECT closes. The
+game is paused (sound too) while the menu is open; it is drawn over the current
+frame, which is restored afterwards.
+
+| Entry | |
+|-|-|
+| continue | close the menu |
+| *cart entries* | the cart's own `menuitem()` entries (PICO-8 pause menu), shown in blue |
+| save state / load state | LEFT/RIGHT picks the slot (1-4), `*` = slot has a state |
+| volume | 0-10 (shared with the launcher) |
+| brightness | 5-100 (shared with the launcher) |
+| screen | crop (2x) / fit (1.875x) |
+| restart cart | run the cart again from the start |
+| exit cart | back to the cart picker |
+| back to launcher | only when started by the launcher |
+| power off | |
+
+In the cart picker the menu has volume, brightness, screen, back to launcher
+and power off. Carts that run their own `flip()` loop get the menu without the
+save state entries.
 
 ### Save states
 
@@ -89,9 +104,9 @@ launcher's `app_support` is vendored in `third_party/ph2_app_support`:
 - the power latch runs right after the SDK's GPIO reset, before `main()`
   (an app started by the launcher is not held on by the power button);
 - brightness and volume come from the shared `/config/settings.ini` and are
-  written back when changed (on leaving a cart, leaving wili8jam, power off);
-- SELECT + START in the cart picker chain-loads the launcher again (only
-  when started by it; flashed directly, nothing happens);
+  written back when changed in the menu;
+- "back to launcher" in the system menu chain-loads the launcher again (only
+  shown when started by it);
 - wili8jam does not write to flash, and only reads its own image.
 
 The settings code's work buffers sit in the top 12 KB of the PSRAM (outside
@@ -125,7 +140,7 @@ Options:
 Outputs:
 
 - `build/wili8jam.uf2` -- the console
-- `build/picoheld2_hwtest.uf2` -- hardware bring-up test: colour bars, crop/fit frame markers, orientation marker, live button display with raw ADC values (D-pad axes, L, stick), A/B play test sounds
+- `build/picoheld2_hwtest.uf2` -- only with `-DPICOHELD2_BUILD_HWTEST=ON`: hardware bring-up test for new hardware: colour bars, crop/fit frame markers, orientation marker, live button display with raw ADC values (D-pad axes, L, stick), A/B play test sounds, SELECT toggles crop/fit
 
 Tuning knobs live in `src/held_config.h` (all overridable with `target_compile_definitions`): D-pad ADC thresholds (`HELD_DPAD_LEFT_MAX`, `HELD_DPAD_RIGHT_MIN`, `HELD_DPAD_UP_MAX`, `HELD_DPAD_DOWN_MIN`), the SELECT glitch filter (`HELD_SEL_CONSECUTIVE`), analog stick (`HELD_USE_ANALOG_STICK`, `HELD_STICK_THRESHOLD_PCT`, dead zone, inversion; centre calibrated at boot, min/max tracked at runtime), `HELD_LCD_NUM_FB` (1 = single buffer written right after vsync in scan order, default; 2 = double buffering), `HELD_BACKLIGHT_DEFAULT`. Also `PSRAM_MAX_FREQ_HZ` in `src/psram.h` (default 84 MHz; 63000000 if PSRAM is flaky).
 
@@ -159,11 +174,11 @@ gcc -o test_p8png test_p8png.c src/p8_png.c src/p8_preprocess.c tlsf/tlsf.c \
 Put `.p8` or `.p8.png` files anywhere on the SD card (folders are supported). After boot the cart picker shows the SD card: UP/DOWN select, LEFT/RIGHT page, A runs a cart or opens a folder, B goes up one folder.
 
 - **Auto-run:** a file named `main.p8` (or `main.p8.png`) in the root runs once at boot
-- **Exit a cart:** SELECT + START. Runtime errors are shown on screen.
+- **Exit a cart:** SELECT, then "exit cart". Runtime errors are shown on screen.
 
 ### Serial REPL
 
-Connect to the USB-C serial port (115200 baud) and press Enter while the cart picker is shown. You get a Lua 5.4 REPL with PICO-8 API functions available as globals; the console is mirrored on the LCD. SELECT + START on the device returns to the cart picker.
+Connect to the USB-C serial port (115200 baud) and press Enter while the cart picker is shown. You get a Lua 5.4 REPL with PICO-8 API functions available as globals; the console is mirrored on the LCD. SELECT on the device returns to the cart picker.
 
 ```
 > print("hello")

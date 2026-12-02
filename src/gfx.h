@@ -49,6 +49,7 @@ uint8_t *gfx_scratch(size_t *len);
 // Set display palette for gfx_flip(). Maps framebuffer color index to display color.
 // Pass NULL to disable (identity mapping). The pointer must remain valid.
 void gfx_set_display_pal(const uint8_t *pal);
+const uint8_t *gfx_get_display_pal(void);
 
 // Pointer to the PICO-8 screen mode byte (0x5f2c), read on every flip.
 void gfx_set_screen_mode_ptr(const uint8_t *mode);

@@ -27,6 +27,7 @@ extern "C" {
 #include "held_prof.h"
 #include "savestate.h"
 #include "settings.h"
+#include "sysmenu.h"
 }
 
 static tlsf_t psram_tlsf;
@@ -816,11 +817,13 @@ static bool try_autorun(lua_State *L) {
 
     // Check for .p8 or .p8.png cart first (uses full cart loader with game loop)
     if (f_stat("/main.p8", &fno) == FR_OK) {
-        p8_cart_run(L, "/main.p8");
+        do p8_cart_run(L, "/main.p8");
+        while (sysmenu_take_restart());   // "restart cart"
         return true;
     }
     if (f_stat("/main.p8.png", &fno) == FR_OK) {
-        p8_cart_run(L, "/main.p8.png");
+        do p8_cart_run(L, "/main.p8.png");
+        while (sysmenu_take_restart());   // "restart cart"
         return true;
     }
 
@@ -944,9 +947,12 @@ int main() {
 
     // Init TLSF allocator on PSRAM
     // The top of the PSRAM is kept out of the heap: work buffers for the shared
-    // settings file (outside the heap so save states are not affected)
+    // settings file and the system menu (outside the heap so save states are
+    // not affected)
     psram_total_size -= SETTINGS_PSRAM_RESERVE;
     settings_set_buffer((void *)(PSRAM_BASE + psram_total_size));
+    psram_total_size -= SYSMENU_BUFFER_SIZE;          // system menu: screen backup
+    sysmenu_set_buffer((void *)(PSRAM_BASE + psram_total_size));
     psram_tlsf = tlsf_create_with_pool((void*)PSRAM_BASE, psram_total_size);
     if (!psram_tlsf) {
         printf("ERROR: Failed to init TLSF on PSRAM\n");
@@ -1091,7 +1097,7 @@ int main() {
     };
 
     // Main loop: cart picker <-> carts. Enter on the USB serial port opens the
-    // Lua REPL; SELECT+START leaves it again.
+    // Lua REPL; SELECT leaves it again.
     bool first_round = true;
     for (;;) {
     if (sd_mounted) {
@@ -1106,6 +1112,7 @@ int main() {
         const char *path = p8_cart_picker();
         if (path) {
             p8_cart_run(L, path);
+            while (sysmenu_take_restart()) p8_cart_run(L, path);   // "restart cart"
             settings_save_if_changed();
             const char *err = p8_cart_last_error();
             if (err) p8_cart_error_screen("cart error", err);
@@ -1122,8 +1129,8 @@ int main() {
     bool leave_repl = false;
     skip_console_redraw = false;
     input_flush();
-    printf("\nLua REPL - SELECT+START on the device returns to the cart picker.\n");
-    p8_console_print("repl (sel+start: exit)\n");
+    printf("\nLua REPL - SELECT on the device returns to the cart picker.\n");
+    p8_console_print("repl (select: exit)\n");
     while (!leave_repl) {
         printf("> ");
 
@@ -1132,9 +1139,9 @@ int main() {
             // Redraw console on screen periodically
             repl_redraw();
 
-            // SELECT+START -> back to the cart picker
+            // SELECT -> back to the cart picker
             input_update();
-            if (input_exit_requested()) {
+            if (input_menu_requested()) {
                 leave_repl = true;
                 break;
             }

@@ -21,26 +21,20 @@ bool input_btn(int i, int player);
 // PICO-8 btnp(i, player): true on initial press, then auto-repeat (15 frame delay, 4 frame repeat)
 bool input_btnp(int i, int player);
 
-// SELECT+START was pressed since the last call (exit cart / leave menu)
-// Volume 0..10 (SELECT+UP/DOWN); shared with the launcher's settings file
+// Volume 0..10 (system menu); shared with the launcher's settings file
 void input_set_volume(int level);
 int  input_get_volume(void);
-// true if volume or backlight were changed with a combo since the last clear
+// true if volume or backlight were changed in the menu since the last clear
 bool input_settings_changed(bool clear);
+void input_settings_mark_changed(void);
 
-// Save state combos (SELECT+A / B / Y): returns and clears the last request
-#define INPUT_SS_NONE 0
-#define INPUT_SS_SAVE 1
-#define INPUT_SS_LOAD 2
-#define INPUT_SS_SLOT 3
-int input_savestate_request(void);
-
-bool input_exit_requested(void);
+// SELECT was pressed since the last call: open the system menu
+bool input_menu_requested(void);
 
 // Physical buttons sampled by the last input_update() (HELD_BTN_* bits)
 uint32_t input_raw_buttons(void);
 
-// Make currently held buttons inert until released; clears a pending exit request
+// Make currently held buttons inert until released; clears a pending menu request
 void input_flush(void);
 
 // Compatibility stubs (no keyboard / mouse on the Pico Held 2)

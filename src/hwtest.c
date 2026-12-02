@@ -9,8 +9,7 @@
  *   - buttons + analog stick (shown live), battery
  *   - audio: A plays a tone, B a noise burst
  *
- * Controls: SELECT+L toggles crop/fit, SELECT+UP/DOWN volume,
- *           SELECT+LEFT/RIGHT backlight, hold R = power off.
+ * Controls: SELECT toggles crop/fit, hold R = power off.
  * The raw ADC values of the D-pad axes, L, and the analog stick are shown
  * on screen and on the serial port (for tuning thresholds).
  * Debug output on USB CDC serial.
@@ -93,7 +92,7 @@ static void draw_pattern(uint32_t frame) {
              held_lcd_get_scale_mode() == HELD_SCALE_FIT ? "fit" : "crop",
              (unsigned long)(clock_get_hz(clk_sys) / 1000000));
     gfx_print(buf, 8, 99, 6);
-    gfx_print("a:tone b:noise sel+l:fit", 8, 107, 13);
+    gfx_print("a:tone b:noise sel:fit", 8, 107, 13);
 
     // moving bar: shows tearing / dropped frames
     int mx = 8 + (int)(frame % 104);
@@ -119,6 +118,9 @@ int main(void) {
     while (true) {
         input_update();
 
+        if (input_menu_requested())
+            held_lcd_set_scale_mode(held_lcd_get_scale_mode() == HELD_SCALE_CROP
+                                    ? HELD_SCALE_FIT : HELD_SCALE_CROP);
         if (input_btnp(4, 0)) audio_tone(0, 440.0f, 300, WAVE_SQUARE);
         if (input_btnp(5, 0)) audio_tone(1, 1000.0f, 200, WAVE_NOISE);
 
