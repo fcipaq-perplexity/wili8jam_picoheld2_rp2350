@@ -26,6 +26,7 @@ extern "C" {
 #include "held_config.h"
 #include "held_prof.h"
 #include "savestate.h"
+#include "settings.h"
 }
 
 static tlsf_t psram_tlsf;
@@ -942,6 +943,10 @@ int main() {
     p8_console_draw(); gfx_flip();
 
     // Init TLSF allocator on PSRAM
+    // The top of the PSRAM is kept out of the heap: work buffers for the shared
+    // settings file (outside the heap so save states are not affected)
+    psram_total_size -= SETTINGS_PSRAM_RESERVE;
+    settings_set_buffer((void *)(PSRAM_BASE + psram_total_size));
     psram_tlsf = tlsf_create_with_pool((void*)PSRAM_BASE, psram_total_size);
     if (!psram_tlsf) {
         printf("ERROR: Failed to init TLSF on PSRAM\n");
@@ -990,6 +995,10 @@ int main() {
         printf("Audio: init failed\n");
         p8_console_print("audio: failed\n");
     }
+
+    // Brightness + volume shared with the launcher and other apps
+    settings_load_apply(sd_mounted);
+    if (settings_started_by_launcher()) printf("Started by the launcher\n");
 
     // Init PICO-8 SFX/music engine (wavetables + pitch table)
     p8_sfx_init();
@@ -1097,6 +1106,7 @@ int main() {
         const char *path = p8_cart_picker();
         if (path) {
             p8_cart_run(L, path);
+            settings_save_if_changed();
             const char *err = p8_cart_last_error();
             if (err) p8_cart_error_screen("cart error", err);
             continue;

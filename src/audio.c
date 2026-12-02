@@ -104,9 +104,10 @@ static volatile bool audio_paused = false;
 
 // --- Output enable / software volume (Pico Held 2 has no codec registers) ---
 
-// Volume as a 0..256 multiplier, indexed by audio_volume() level 0-7
-static const uint16_t vol_scale[8] = { 0, 16, 32, 48, 72, 104, 152, 256 };
-static volatile uint16_t master_vol = 152;  // level 6 by default (speaker is loud)
+// Volume as a 0..256 multiplier, indexed by audio_volume() level 0-10
+// Volume 0..10, the scale of the launcher's shared settings (/config/settings.ini)
+static const uint16_t vol_scale[11] = { 0, 8, 16, 32, 48, 72, 104, 128, 152, 200, 256 };
+static volatile uint16_t master_vol = 152;  // level 8 by default (speaker is loud)
 
 static void amp_init(void) {
     gpio_init(I2S_SND_EN_PIN);
@@ -368,7 +369,7 @@ void audio_stop(int channel) {
 
 void audio_volume(int level) {
     if (level < 0) level = 0;
-    if (level > 7) level = 7;
+    if (level > 10) level = 10;
 
     master_vol = vol_scale[level];
 }

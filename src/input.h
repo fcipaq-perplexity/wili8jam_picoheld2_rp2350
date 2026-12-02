@@ -22,6 +22,12 @@ bool input_btn(int i, int player);
 bool input_btnp(int i, int player);
 
 // SELECT+START was pressed since the last call (exit cart / leave menu)
+// Volume 0..10 (SELECT+UP/DOWN); shared with the launcher's settings file
+void input_set_volume(int level);
+int  input_get_volume(void);
+// true if volume or backlight were changed with a combo since the last clear
+bool input_settings_changed(bool clear);
+
 // Save state combos (SELECT+A / B / Y): returns and clears the last request
 #define INPUT_SS_NONE 0
 #define INPUT_SS_SAVE 1

@@ -38,7 +38,11 @@ static uint8_t btnp_hold[2][7]; // 7 buttons: 0-5 + menu(6)
 
 static volatile bool exit_req = false;
 static int savestate_req = INPUT_SS_NONE;
-static int volume_level = 6;          // matches audio.c default
+static int volume_level = 8;          // 0..10, matches audio.c default
+static bool settings_changed = false; // volume / backlight changed by a combo
+
+// settings.c saves the shared settings before power off (no-op in hwtest)
+__attribute__((weak)) void input_before_power_off(void) {}
 static uint32_t r_down_since = 0;
 
 static inline bool pressed_edge(uint32_t bit) {
@@ -53,12 +57,14 @@ static void handle_system_combos(void) {
             held_lcd_set_scale_mode(m);
             printf("screen: %s\n", m == HELD_SCALE_FIT ? "fit" : "crop");
         }
-        if (pressed_edge(HELD_BTN_UP) && volume_level < 7) {
+        if (pressed_edge(HELD_BTN_UP) && volume_level < 10) {
             audio_volume(++volume_level);
+            settings_changed = true;
             printf("volume: %d\n", volume_level);
         }
         if (pressed_edge(HELD_BTN_DOWN) && volume_level > 0) {
             audio_volume(--volume_level);
+            settings_changed = true;
             printf("volume: %d\n", volume_level);
         }
         if (pressed_edge(HELD_BTN_A)) savestate_req = INPUT_SS_SAVE;
@@ -71,6 +77,7 @@ static void handle_system_combos(void) {
         if (pressed_edge(HELD_BTN_LEFT) || pressed_edge(HELD_BTN_RIGHT)) {
             int bl = held_backlight_get() + (pressed_edge(HELD_BTN_RIGHT) ? 10 : -10);
             held_backlight_set(bl);
+            settings_changed = true;
             printf("backlight: %d\n", held_backlight_get());
         }
     }
@@ -79,7 +86,10 @@ static void handle_system_combos(void) {
     uint32_t now_ms = to_ms_since_boot(get_absolute_time());
     if (raw_now & HELD_BTN_R) {
         if (!(raw_prev & HELD_BTN_R)) r_down_since = now_ms;
-        else if (now_ms - r_down_since >= POWER_OFF_HOLD_MS) held_power_off();
+        else if (now_ms - r_down_since >= POWER_OFF_HOLD_MS) {
+            input_before_power_off();
+            held_power_off();
+        }
     }
 }
 
@@ -120,6 +130,23 @@ bool input_exit_requested(void) {
         return true;
     }
     return false;
+}
+
+void input_set_volume(int level) {
+    if (level < 0) level = 0;
+    if (level > 10) level = 10;
+    volume_level = level;
+    audio_volume(level);
+}
+
+int input_get_volume(void) {
+    return volume_level;
+}
+
+bool input_settings_changed(bool clear) {
+    bool c = settings_changed;
+    if (clear) settings_changed = false;
+    return c;
 }
 
 int input_savestate_request(void) {

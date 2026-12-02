@@ -20,6 +20,7 @@
 #include "hardware/structs/xip_ctrl.h"
 #include "hardware/structs/scb.h"
 #include "savestate.h"
+#include "settings.h"
 
 void lua_pool_usage(uint32_t *sram_used, uint32_t *sram_size, uint32_t *psram_used);
 
@@ -1339,6 +1340,15 @@ const char *p8_cart_picker(void) {
             return NULL;
         }
 
+        // SELECT+START -> back to the launcher (when started by it)
+        if (input_exit_requested() && settings_started_by_launcher())
+            settings_return_to_launcher();
+
+        // brightness / volume changed here with the SELECT combos: save once
+        // SELECT is released
+        if (!(input_raw_buttons() & HELD_BTN_SELECT) && input_settings_changed(false))
+            settings_save_if_changed();
+
         if (pick_count > 0) {
             if (input_btnp(2, 0)) pick_selected = (pick_selected + pick_count - 1) % pick_count;
             if (input_btnp(3, 0)) pick_selected = (pick_selected + 1) % pick_count;
@@ -1421,8 +1431,9 @@ const char *p8_cart_picker(void) {
 
         // footer
         gfx_rectfill(4, 115, 123, 115, 5);
-        gfx_print_w(held_lcd_get_scale_mode() == HELD_SCALE_FIT ? "a:run b:back  sel+l:crop"
-                                                                 : "a:run b:back  sel+l:fit",
+        gfx_print_w(settings_started_by_launcher() ? "a:run b:back sel+start:menu"
+                    : held_lcd_get_scale_mode() == HELD_SCALE_FIT ? "a:run b:back  sel+l:crop"
+                                                                   : "a:run b:back  sel+l:fit",
                     5, 118, 13, 4);
 
         gfx_flip();

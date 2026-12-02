@@ -43,9 +43,9 @@ The hardware drivers in `picoengine/` are the Pico Engine library (LCD, buttons,
 | A | 🅾️ (O) |
 | B | ❎ (X) |
 | START | pause/menu button (`btn(6)`) |
-| SELECT + START | exit the cart, back to the cart picker (also leaves the REPL) |
+| SELECT + START | exit the cart, back to the cart picker (also leaves the REPL); in the picker: back to the launcher |
 | SELECT + L | toggle screen scaling: crop (2x) / fit (1.875x) |
-| SELECT + UP / DOWN | volume |
+| SELECT + UP / DOWN | volume (0-10) |
 | SELECT + LEFT / RIGHT | backlight |
 | `audio.lowpass(hz)` (REPL) | audio low-pass cutoff, 0 = off (default 1500, `HELD_AUDIO_LOWPASS_HZ`) |
 | SELECT + X | sampling profiler on/off (output on USB serial in the game loop) |
@@ -76,8 +76,28 @@ each; saving/loading takes about a second).
 
 ## Prebuilt firmware
 
-Ready-to-flash `.uf2` files for both board variants and a short flashing
-how-to are in [`artifacts/`](artifacts/HOWTO.md).
+Ready-to-use files for both board variants (`.fap` for the launcher, `.uf2`
+for flashing directly) and a short how-to are in [`artifacts/`](artifacts/HOWTO.md).
+
+## Launcher
+
+wili8jam runs as an app of the
+[Pico Held 2 launcher](https://github.com/fcipaq-perplexity/picoheld2_flash_launcher_rp2350):
+copy `build/wili8jam.bin` to the SD card as `/apps/wili8jam.fap`. The
+launcher's `app_support` is vendored in `third_party/ph2_app_support`:
+
+- the power latch runs right after the SDK's GPIO reset, before `main()`
+  (an app started by the launcher is not held on by the power button);
+- brightness and volume come from the shared `/config/settings.ini` and are
+  written back when changed (on leaving a cart, leaving wili8jam, power off);
+- SELECT + START in the cart picker chain-loads the launcher again (only
+  when started by it; flashed directly, nothing happens);
+- wili8jam does not write to flash, and only reads its own image.
+
+The settings code's work buffers sit in the top 12 KB of the PSRAM (outside
+the Lua heap), the boot ROM's chain-loading work area in the unused 8 KB gfx
+buffer, so this costs almost no SRAM. The same firmware still works without
+the launcher.
 
 ## Building
 

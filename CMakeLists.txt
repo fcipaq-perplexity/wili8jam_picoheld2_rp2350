@@ -135,6 +135,7 @@ add_executable(wili8jam
     src/held_prof.c
     src/lua_pin.c
     src/savestate.c
+    src/settings.c
     src/sdcard.c
     src/gfx.c
     src/input.c
@@ -156,7 +157,13 @@ target_include_directories(wili8jam PRIVATE
     ${LUA_SRC_DIR}
 )
 
+# Pico Held 2 launcher support (power latch before main(), back to launcher,
+# shared /config/settings.ini), vendored from picoheld2_flash_launcher_rp2350
+add_subdirectory(third_party/ph2_app_support ph2_app_support)
+
 target_link_libraries(wili8jam PRIVATE
+    ph2_app_support
+    ph2_settings
     lua54
     tlsf
     fatfs
@@ -229,6 +236,7 @@ target_include_directories(picoheld2_hwtest PRIVATE
     ${LUA_SRC_DIR}
 )
 target_link_libraries(picoheld2_hwtest PRIVATE
+    ph2_app_support
     lua54
     picoengine_hw
     pico_stdlib

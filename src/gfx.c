@@ -18,7 +18,7 @@
 // 4-bit indexed framebuffer: 2 pixels per byte, 128*128/2 = 8192 bytes
 // PICO-8 nibble order: low nibble = left pixel (even x), high nibble = right pixel (odd x)
 #define FB4_SIZE (GFX_WIDTH * GFX_HEIGHT / 2)
-static uint8_t fb4_default[FB4_SIZE];
+static uint8_t fb4_default[FB4_SIZE] __attribute__((aligned(16)));   // also the boot ROM work area for chain-loading (settings.c)
 static uint8_t *fb4 = fb4_default;
 
 // PICO-8 screen mode byte (0x5f2c in PICO-8 memory), NULL = normal
