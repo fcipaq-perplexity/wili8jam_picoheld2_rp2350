@@ -190,6 +190,9 @@ pico_enable_stdio_uart(wili8jam 0)
 
 pico_add_extra_outputs(wili8jam)
 
+# Show the flash/RAM usage summary after linking
+target_link_options(wili8jam PRIVATE "LINKER:--print-memory-usage")
+
 # --- Hot code in RAM ---
 # Code runs from flash through the 16 KB XIP cache, which it shares with the
 # PSRAM (Lua heap). The Lua VM core, the allocator and the PICO-8 drawing
