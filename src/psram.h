@@ -16,11 +16,20 @@
 #define PSRAM_CS_PIN PICOHELD2_PSRAM_CS_PIN
 #define PSRAM_BASE 0x11000000
 
-// Max. PSRAM SCK tried by psram_tune(). The APS6404L does 84 MHz for linear
-// bursts that cross a page. 252 MHz / 3 = 84 MHz. psram_tune() finds a
-// working RX delay, and lowers the clock if there is no safe window.
+// Max. PSRAM SCK tried by psram_tune(): 300 MHz / 3 = 100 MHz. The APS6404L is
+// limited to 84 MHz only for linear bursts that cross a 1 KB page, which
+// PAGEBREAK in psram_set_timing() prevents. psram_tune() lowers the clock if
+// there is no working RX delay.
 #ifndef PSRAM_MAX_FREQ_HZ
-#define PSRAM_MAX_FREQ_HZ 84000000
+#define PSRAM_MAX_FREQ_HZ 100000000
+#endif
+
+// RX delay (0..7, in half clk_sys cycles) used when the PSRAM runs at exactly
+// PSRAM_MAX_FREQ_HZ; 5 is tested on hardware for 300 MHz / 3. If it fails the
+// pattern test at boot, or at any other clock, psram_tune() picks the delay.
+// -1 = always pick automatically.
+#ifndef PSRAM_PREFERRED_RXDELAY
+#define PSRAM_PREFERRED_RXDELAY 5
 #endif
 
 static inline uint32_t psram_initial_clkdiv(void) {
@@ -172,6 +181,7 @@ static size_t __no_inline_not_in_flash_func(setup_psram)(void) {
 // try all RX delays 0..7 with a pattern test and pick the middle of the
 // widest passing window. A window of >= 3 delays is required as margin
 // (temperature / voltage), otherwise the next slower divider is tried.
+// PSRAM_PREFERRED_RXDELAY takes precedence at PSRAM_MAX_FREQ_HZ if it passes.
 // Must run before anything else lives in PSRAM (it overwrites test areas).
 // ---------------------------------------------------------------------------
 typedef struct {
@@ -225,6 +235,13 @@ static psram_tune_result_t psram_tune(size_t size) {
             if (psram_pattern_test(size)) mask |= 1u << rx;
         }
         r.pass_mask[r.tried] = mask;
+#if PSRAM_PREFERRED_RXDELAY >= 0
+        if (sys == div * PSRAM_MAX_FREQ_HZ && (mask & (1u << PSRAM_PREFERRED_RXDELAY))) {
+            best_len = 1; best_start = PSRAM_PREFERRED_RXDELAY; best_div = div;
+            r.tried++;
+            break;
+        }
+#endif
         // widest run of passing RX delays
         int len = 0, start = 0;
         for (int rx = 0; rx < 8; rx++) {
@@ -235,7 +252,7 @@ static psram_tune_result_t psram_tune(size_t size) {
             }
         }
         if (len > best_len) { best_len = len; best_start = start; best_div = div; }
-        if (len >= 3) break;   // enough margin
+        if (len >= 3) { r.tried++; break; }   // enough margin
     }
 
     if (best_len > 0) {

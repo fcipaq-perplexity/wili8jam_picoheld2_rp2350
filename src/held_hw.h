@@ -19,7 +19,7 @@ extern "C" {
 // Latch the power switch, set up buttons + ADC. Call as early as possible.
 void held_hw_early_init(void);
 
-// Core voltage + system clock (HELD_SYS_CLOCK_KHZ, default 252000).
+// Core voltage + system clock (HELD_SYS_CLOCK_KHZ, default 300000).
 // Call before the LCD, audio and PSRAM are set up: their clock dividers
 // are derived from clk_sys.
 void held_set_sys_clock(void);

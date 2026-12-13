@@ -894,7 +894,7 @@ int main() {
     // as soon as the power button is released.
     held_hw_early_init();
 
-    // Overclock (252 MHz default, 1.3 V; build option HELD_SYS_CLOCK_KHZ).
+    // Overclock (300 MHz default, 1.20 V; build option HELD_SYS_CLOCK_KHZ).
     // Must happen BEFORE the LCD, audio and PSRAM are set up: their PIO / QMI
     // clock dividers are derived from clk_sys.
     held_set_sys_clock();

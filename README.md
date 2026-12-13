@@ -25,7 +25,7 @@ Runs PICO-8 `.p8` and `.p8.png` cartridges from an SD card on the Pico Held 2's 
 |-|-|
 | **Board** | Pico Held 2, RP2350B edition (board definition: `boards/picoheld_2.h`) |
 | **CPU** | Dual ARM Cortex-M33 @ 300 MHz (1.20 V) |
-| **RAM** | 520 KB SRAM + 8 MB PSRAM (APS6404L on GPIO 0, 84 MHz) |
+| **RAM** | 520 KB SRAM + 8 MB PSRAM (APS6404L on GPIO 0, 100 MHz) |
 | **Flash** | 16 MB |
 | **Storage** | microSD (FAT32), SPI0 |
 | **Display** | 720x720 RGB DPI panel via PIO/DMA (Pico Engine driver), 240x240 8-bit CLUT framebuffer, 3x scanout |
@@ -142,7 +142,7 @@ Outputs:
 - `build/wili8jam.uf2` -- the console
 - `build/picoheld2_hwtest.uf2` -- only with `-DPICOHELD2_BUILD_HWTEST=ON`: hardware bring-up test for new hardware: colour bars, crop/fit frame markers, orientation marker, live button display with raw ADC values (D-pad axes, L, stick), A/B play test sounds, SELECT toggles crop/fit
 
-Tuning knobs live in `src/held_config.h` (all overridable with `target_compile_definitions`): D-pad ADC thresholds (`HELD_DPAD_LEFT_MAX`, `HELD_DPAD_RIGHT_MIN`, `HELD_DPAD_UP_MAX`, `HELD_DPAD_DOWN_MIN`), the SELECT glitch filter (`HELD_SEL_CONSECUTIVE`), analog stick (`HELD_USE_ANALOG_STICK`, `HELD_STICK_THRESHOLD_PCT`, dead zone, inversion; centre calibrated at boot, min/max tracked at runtime), `HELD_LCD_NUM_FB` (1 = single buffer written right after vsync in scan order, default; 2 = double buffering), `HELD_BACKLIGHT_DEFAULT`. Also `PSRAM_MAX_FREQ_HZ` in `src/psram.h` (default 84 MHz; 63000000 if PSRAM is flaky).
+Tuning knobs live in `src/held_config.h` (all overridable with `target_compile_definitions`): D-pad ADC thresholds (`HELD_DPAD_LEFT_MAX`, `HELD_DPAD_RIGHT_MIN`, `HELD_DPAD_UP_MAX`, `HELD_DPAD_DOWN_MIN`), the SELECT glitch filter (`HELD_SEL_CONSECUTIVE`), analog stick (`HELD_USE_ANALOG_STICK`, `HELD_STICK_THRESHOLD_PCT`, dead zone, inversion; centre calibrated at boot, min/max tracked at runtime), `HELD_LCD_NUM_FB` (1 = single buffer written right after vsync in scan order, default; 2 = double buffering), `HELD_BACKLIGHT_DEFAULT`. Also `PSRAM_MAX_FREQ_HZ` (default 100 MHz = 300 MHz / 3; 75000000 if PSRAM is flaky) and `PSRAM_PREFERRED_RXDELAY` (default 5) in `src/psram.h`.
 
 The D-pad thresholds can be tried out live from the REPL: `input.dpad()` prints the current values and the raw ADC readings, `input.dpad(1150, 2250, 1600, 2750)` sets left max, right min, up max, down min.
 
