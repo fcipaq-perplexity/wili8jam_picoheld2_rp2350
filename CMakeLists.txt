@@ -4,9 +4,9 @@ if(WIN32)
 else()
     set(USERHOME $ENV{HOME})
 endif()
-set(sdkVersion 2.3.1)
-set(toolchainVersion 15_2_Rel1)
-set(picotoolVersion 2.3.1)
+set(sdkVersion 2.2.0)
+set(toolchainVersion 14_2_Rel1)
+set(picotoolVersion 2.2.0-a4)
 set(picoVscode ${USERHOME}/.pico-sdk/cmake/pico-vscode.cmake)
 if (EXISTS ${picoVscode})
     include(${picoVscode})
@@ -30,19 +30,6 @@ set_property(CACHE PICOHELD2_HW_VARIANT PROPERTY STRINGS 0 1)
 # System clock in kHz (252000 = exact 252 MHz PLL setting; e.g. 300000 for a
 # faster LCD refresh - the DPI scanout is DMA bound and scales with clk_sys)
 set(HELD_SYS_CLOCK_KHZ 300000 CACHE STRING "System clock in kHz")
-
-if(WIN32)
-    set(USERHOME $ENV{USERPROFILE})
-else()
-    set(USERHOME $ENV{HOME})
-endif()
-set(sdkVersion 2.2.0)
-set(toolchainVersion 14_2_Rel1)
-set(picotoolVersion 2.2.0)
-set(picoVscode ${USERHOME}/.pico-sdk/cmake/pico-vscode.cmake)
-if (EXISTS ${picoVscode})
-    include(${picoVscode})
-endif()
 
 include(pico_sdk_import.cmake)
 
@@ -150,6 +137,7 @@ add_executable(wili8jam
     src/lua_pin.c
     src/savestate.c
     src/settings.c
+    src/syscalls.c
     src/sysmenu.c
     src/sdcard.c
     src/gfx.c
@@ -206,9 +194,10 @@ pico_add_extra_outputs(wili8jam)
 # Code runs from flash through the 16 KB XIP cache, which it shares with the
 # PSRAM (Lua heap). The Lua VM core, the allocator and the PICO-8 drawing
 # code are linked into the RAM-resident .data section instead (~100 KB).
-# The linker script is generated from the SDK's memmap_default.ld: the files
-# are added to the EXCLUDE_FILE list of flash .text, and the SDK script then
-# places all excluded .text in .data (RAM) by itself.
+# The files are added to the EXCLUDE_FILE list of flash .text in the SDK's
+# linker script, which then places all excluded .text in .data (RAM) by itself.
+# SDK >= 2.3 keeps that list in an include file which can be overridden; for
+# older SDKs a patched copy of memmap_default.ld is generated.
 option(HELD_HOT_CODE_IN_RAM "Link the Lua VM core and PICO-8 drawing code into RAM" ON)
 if(HELD_HOT_CODE_IN_RAM)
     set(HOT_OBJS
@@ -219,18 +208,32 @@ if(HELD_HOT_CODE_IN_RAM)
         "*gfx.c.o *p8_api.c.o *held_hw.cpp.o *libpicoengine_hw.a:lcd_dpi.cpp.o"
         "*double_aeabi_dcp.S.o *double_conv_m33.S.o")
     string(JOIN " " HOT_OBJS ${HOT_OBJS})
-    set(SDK_LD ${PICO_SDK_PATH}/src/rp2_common/pico_crt0/rp2350/memmap_default.ld)
+    set(SDK_LD ${PICO_SDK_PATH}/src/rp2_common/pico_standard_link/script_include/default_text_excludes.incl)
+    if(EXISTS ${SDK_LD})
+        set(LD_OVERRIDE ON)
+        set(LD_LIST "*(EXCLUDE_FILE(*libgcc.a: *libm.a:")
+    else()
+        set(LD_OVERRIDE OFF)
+        set(SDK_LD ${PICO_SDK_PATH}/src/rp2_common/pico_crt0/rp2350/memmap_default.ld)
+        set(LD_LIST "*(EXCLUDE_FILE(*libgcc.a: *libc.a:*lib_a-mem*.o *libm.a:")
+    endif()
     file(READ ${SDK_LD} LD_TEXT)
-    set(LD_FROM "*(EXCLUDE_FILE(*libgcc.a: *libc.a:*lib_a-mem*.o *libm.a:) .text*)")
-    set(LD_TO   "*(EXCLUDE_FILE(*libgcc.a: *libc.a:*lib_a-mem*.o *libm.a: ${HOT_OBJS}) .text*)")
+    set(LD_FROM "${LD_LIST}) .text*)")
+    set(LD_TO   "${LD_LIST} ${HOT_OBJS}) .text*)")
     string(FIND "${LD_TEXT}" "${LD_FROM}" LD_POS)
     if(LD_POS EQUAL -1)
         message(FATAL_ERROR "HELD_HOT_CODE_IN_RAM: pattern not found in ${SDK_LD} (SDK changed?)")
     endif()
     string(REPLACE "${LD_FROM}" "${LD_TO}" LD_TEXT "${LD_TEXT}")
-    # pico_flash_region.ld (INCLUDEd by the script) is generated in CMAKE_BINARY_DIR
-    file(WRITE ${CMAKE_BINARY_DIR}/memmap_wili8jam.ld "${LD_TEXT}")
-    pico_set_linker_script(wili8jam ${CMAKE_BINARY_DIR}/memmap_wili8jam.ld)
+    if(LD_OVERRIDE)
+        set(LD_DIR ${CMAKE_BINARY_DIR}/linker_override)
+        file(WRITE ${LD_DIR}/default_text_excludes.incl "${LD_TEXT}")
+        pico_add_linker_script_override_path(wili8jam ${LD_DIR} FILES default_text_excludes.incl)
+    else()
+        # pico_flash_region.ld (INCLUDEd by the script) is generated in CMAKE_BINARY_DIR
+        file(WRITE ${CMAKE_BINARY_DIR}/memmap_wili8jam.ld "${LD_TEXT}")
+        pico_set_linker_script(wili8jam ${CMAKE_BINARY_DIR}/memmap_wili8jam.ld)
+    endif()
     target_compile_definitions(wili8jam PRIVATE HELD_HOT_CODE_IN_RAM=1)
 endif()
 
