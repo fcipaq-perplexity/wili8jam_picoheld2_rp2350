@@ -110,7 +110,7 @@
 #define HELD_STICK_INVERT_X       0
 #endif
 #ifndef HELD_STICK_INVERT_Y
-#define HELD_STICK_INVERT_Y       0
+#define HELD_STICK_INVERT_Y       1
 #endif
 
 /* ---------------------------------------------------------------------------
